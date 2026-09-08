@@ -180,6 +180,31 @@ def all_translations(m: int, n: int):
                     out.append((p, q))
         TRANSLATIONS_CACHE[key] = out
     return TRANSLATIONS_CACHE[key]
+
+
+def sample_first_block_size(rng: random.Random, max_block_size: int,
+                             p_single: float = 0.15) -> int:
+    """
+    Randomized starting-shape size for an arrow's first block.
+
+    Previously this was `1 if rng.random() < 0.35 else rng.randint(1, min(3, max_block_size))`,
+    which (a) capped starting shapes at 3 cells regardless of max_block_size, and
+    (b) forced a single square roughly 55-60% of the time once you account for
+    randint(1,3) also landing on 1. That's why puzzles kept opening with the same
+    "one square -> domino" shape.
+
+    Now: only a small, explicit chance of a single-square start, and otherwise a
+    high-biased draw from 3..max_block_size when possible (or 2..max on tiny caps).
+    `place_blocks` then tries that size
+    first and falls back downward, which keeps generation robust while making
+    larger first shapes more likely when they fit.
+    """
+    if max_block_size <= 1:
+        return 1
+    if rng.random() < p_single:
+        return 1
+    lower = 3 if max_block_size >= 3 else 2
+    return max(rng.randint(lower, max_block_size), rng.randint(lower, max_block_size))
  
  
 def grow_random_polyomino(board: Board, region: set[int], anchor: int, size: int) -> list[int] | None:
@@ -237,7 +262,8 @@ def _touches_other_block(board: Board, new_block: list[int], extra_occupied: set
  
  
 def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: float,
-                  max_block_size: int, max_attempts_per_level: int = 25):
+                  max_block_size: int, max_attempts_per_level: int = 40,
+                  p_single_first_block: float = 0.15):
     """
     Backtracking placement of a sequence of evolving blocks along `path`,
     mirroring PlaceBlocks/CarveToUnique's sibling in Algorithm 1.
@@ -262,25 +288,34 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
                 continue
  
             if not blocks:
-                size = 1 if rng.random() < 0.35 else rng.randint(1, min(3, max_block_size))
+                preferred_size = sample_first_block_size(rng, max_block_size, p_single_first_block)
                 # a block may contain exactly one path cell (its anchor) -- exclude
                 # all other path cells from the growable region
                 free_region = {c for c in region if c not in used and (c == anchor or c not in path_set)}
-                new_block = grow_random_polyomino(board, free_region, anchor, size)
-                if new_block is None:
-                    continue
-                if any(b in used for b in new_block):
-                    continue
-                if sum(1 for cc in new_block if cc in path_set) != 1:
-                    continue
-                if _touches_other_block(board, new_block, used):
-                    continue
-                blocks.append(new_block)
-                used2 = used | set(new_block)
-                res = recurse(blocks, used2, cand_idx)
-                if res is not None:
-                    return res
-                blocks.pop()
+
+                size_candidates = [preferred_size]
+                fallback_floor = 3 if max_block_size >= 3 else 2
+                if preferred_size > fallback_floor:
+                    size_candidates.extend(range(preferred_size - 1, fallback_floor - 1, -1))
+
+                for size in size_candidates:
+                    new_block = grow_random_polyomino(board, free_region, anchor, size)
+                    if new_block is None:
+                        continue
+                    if any(b in used for b in new_block):
+                        continue
+                    if sum(1 for cc in new_block if cc in path_set) != 1:
+                        continue
+                    if _touches_other_block(board, new_block, used):
+                        continue
+                    blocks.append(new_block)
+                    used2 = used | set(new_block)
+                    res = recurse(blocks, used2, cand_idx)
+                    if res is not None:
+                        return res
+                    blocks.pop()
+                # If larger starts fail downstream, keep trying smaller starts
+                # at the same anchor before giving up on this candidate.
                 continue
  
             prev = blocks[-1]
@@ -289,7 +324,7 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
             trs = trans[:]
             rng.shuffle(trs)
             found = False
-            for (p, q) in trs[:60]:
+            for (p, q) in trs[:max(60, max_attempts_per_level * 2)]:
                 shifted = translate(prev, p, q, board)
                 if shifted is None:
                     continue
@@ -347,12 +382,16 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
  
  
 def try_add_arrow(board: Board, min_len: int, min_blocks: int, max_block_size: int,
-                   p_stop_arrow: float, p_turn: float, p_stop_blocks: float) -> bool:
+                   p_stop_arrow: float, p_turn: float, p_stop_blocks: float,
+                   p_single_first_block: float = 0.15,
+                   max_attempts_per_level: int = 40) -> bool:
     path = try_grow_arrow_path(board, min_len, p_stop_arrow, p_turn)
     if path is None:
         return False
  
-    result = place_blocks(board, path, min_blocks, p_stop_blocks, max_block_size)
+    result = place_blocks(board, path, min_blocks, p_stop_blocks, max_block_size,
+                           max_attempts_per_level=max_attempts_per_level,
+                           p_single_first_block=p_single_first_block)
     if result is None:
         return False
     blocks, region = result
@@ -370,12 +409,33 @@ def try_add_arrow(board: Board, min_len: int, min_blocks: int, max_block_size: i
         for cell in blk:
             board.owner[cell] = ("block", a_idx, k)
     return True
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
  
  
 def generate_board(m: int, n: int, target_fill: float, rng: random.Random,
                     min_len: int = 3, min_blocks: int = 2, max_block_size: int = 5,
                     max_tries: int = 400, p_stop_arrow: float = 0.28,
-                    p_turn: float = 0.25, p_stop_blocks: float = 0.45) -> Board:
+                    p_turn: float = 0.25, p_stop_blocks: float = 0.45,
+                    p_single_first_block: float = 0.15,
+                    max_attempts_per_level: int = 40,
+                    block_count_noise: bool = True, max_extra_blocks: int = 2,
+                    param_noise: bool = True) -> Board:
+    """
+    block_count_noise: when True, each arrow independently requires somewhere
+    between `min_blocks` and `min_blocks + max_extra_blocks` blocks (instead of
+    every arrow settling for exactly `min_blocks`, which previously showed up
+    as "always two polyominoes per arrow" -- that was min_blocks=2 combined
+    with p_stop_blocks usually winning, or the translation/growth backtracking
+    for a 3rd+ block failing and silently falling back to 2).
+
+    param_noise: when True, each arrow also gets a small random jitter on
+    p_stop_arrow / p_turn / p_stop_blocks so arrow shapes and chain lengths
+    vary arrow-to-arrow instead of every arrow being drawn from identical
+    probabilities.
+    """
     board = Board(m, n, rng)
     target = int(m * n * target_fill)
     tries = 0
@@ -383,8 +443,22 @@ def generate_board(m: int, n: int, target_fill: float, rng: random.Random,
         1 for op in board.on_path if op is not None
     )
     while filled() < target and tries < max_tries:
-        ok = try_add_arrow(board, min_len, min_blocks, max_block_size,
-                            p_stop_arrow, p_turn, p_stop_blocks)
+        arrow_min_blocks = min_blocks
+        if block_count_noise and max_extra_blocks > 0:
+            arrow_min_blocks = min_blocks + rng.randint(0, max_extra_blocks)
+
+        arrow_p_stop_arrow = p_stop_arrow
+        arrow_p_turn = p_turn
+        arrow_p_stop_blocks = p_stop_blocks
+        if param_noise:
+            arrow_p_stop_arrow = _clamp(p_stop_arrow + rng.uniform(-0.08, 0.08), 0.05, 0.9)
+            arrow_p_turn = _clamp(p_turn + rng.uniform(-0.1, 0.1), 0.05, 0.9)
+            arrow_p_stop_blocks = _clamp(p_stop_blocks + rng.uniform(-0.2, 0.2), 0.05, 0.9)
+
+        ok = try_add_arrow(board, min_len, arrow_min_blocks, max_block_size,
+                            arrow_p_stop_arrow, arrow_p_turn, arrow_p_stop_blocks,
+                            p_single_first_block=p_single_first_block,
+                            max_attempts_per_level=max_attempts_per_level)
         tries += 1 if not ok else 0
         if ok:
             tries = 0  # reset stagnation counter on success

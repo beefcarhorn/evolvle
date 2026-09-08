@@ -1,0 +1,272 @@
+.wordle-landing {
+  position: relative;
+  min-height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.wordle-bg {
+  position: absolute;
+  inset: 0;
+}
+
+.wordle-bg-main {
+  background:
+    radial-gradient(900px 520px at 10% 8%, rgba(124, 121, 255, 0.28), transparent 62%),
+    radial-gradient(860px 520px at 92% 14%, rgba(34, 190, 214, 0.23), transparent 64%),
+    radial-gradient(1100px 760px at 50% 88%, rgba(126, 102, 255, 0.2), transparent 66%),
+    linear-gradient(165deg, #0a0f18 0%, #0b1220 58%, #09101c 100%);
+}
+
+.wordle-bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(171, 203, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(171, 203, 255, 0.06) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(circle at 50% 44%, black 34%, transparent 90%);
+  opacity: 0.42;
+}
+
+.wordle-bg-vignette {
+  background: radial-gradient(circle at 50% 40%, transparent 32%, rgba(3, 6, 12, 0.86) 100%);
+}
+
+.wordle-center {
+  position: relative;
+  z-index: 5;
+  text-align: center;
+  width: min(700px, calc(100% - 2.2rem));
+  animation: wordleFadeUp 620ms ease both;
+}
+
+.wordle-logo {
+  width: clamp(56px, 9vw, 86px);
+  height: auto;
+  margin-bottom: 0.6rem;
+  filter: drop-shadow(0 0 18px rgba(140, 206, 255, 0.4));
+}
+
+.wordle-center h1 {
+  margin: 0;
+  font-size: clamp(3rem, 10vw, 6.1rem);
+  line-height: 0.95;
+  letter-spacing: 0.1em;
+  color: #edf5ff;
+  text-transform: uppercase;
+}
+
+.wordle-description {
+  margin: 0.85rem 0 1.2rem;
+  color: #c3d3ea;
+  font-size: clamp(0.98rem, 2.2vw, 1.2rem);
+}
+
+.wordle-actions {
+  display: flex;
+  gap: 0.65rem;
+  justify-content: center;
+  margin-bottom: 0.95rem;
+}
+
+.cta-primary,
+.cta-muted {
+  min-width: 132px;
+  font-weight: 700;
+}
+
+.cta-primary {
+  background: linear-gradient(145deg, #3a71ff, #2f57d1);
+  border-color: #5b84ef;
+}
+
+.cta-muted {
+  background: rgba(10, 18, 34, 0.75);
+  border-color: #3a4f72;
+}
+
+.wordle-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  color: #a9bdd8;
+  font-size: 0.92rem;
+}
+
+.wordle-footer {
+  margin-top: 0.68rem;
+  color: #8599b5;
+  font-size: 0.85rem;
+}
+
+@keyframes wordleFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.auth-landing {
+  position: relative;
+  min-height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.auth-card {
+  position: relative;
+  z-index: 5;
+  width: min(460px, calc(100% - 1rem));
+  border-radius: 18px;
+  border: 1px solid rgba(102, 130, 174, 0.58);
+  background: rgba(12, 20, 34, 0.72);
+  backdrop-filter: blur(10px);
+  padding: 1.15rem;
+  animation: wordleFadeUp 560ms ease both;
+}
+
+.auth-layout {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.landing-arrow-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  background: transparent;
+  border: none;
+  color: #cfe0f5;
+  min-width: 48px;
+  padding: 0.2rem;
+}
+
+.landing-arrow {
+  font-size: 2.2rem;
+  line-height: 1;
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.landing-arrow-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  color: #94aaca;
+}
+
+.landing-arrow-wrap:hover .landing-arrow {
+  transform: scale(1.18);
+  color: #f0f6ff;
+}
+
+.auth-card h2 {
+  margin: 0;
+  font-size: 1.45rem;
+}
+
+.auth-subtitle {
+  margin: 0.35rem 0 0.9rem;
+  color: #aec2de;
+}
+
+.auth-email-row,
+.auth-password-flow {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.auth-email-row input,
+.auth-password-flow input {
+  flex: 1 1 auto;
+}
+
+.auth-message {
+  margin: 0.7rem 0 0;
+  color: #c6d7ec;
+}
+
+.auth-email-pill {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(92, 121, 162, 0.68);
+  background: rgba(17, 28, 47, 0.78);
+  border-radius: 10px;
+  color: #d7e8ff;
+}
+
+.auth-password-flow {
+  margin-top: 0.7rem;
+}
+
+.auth-divider {
+  margin: 0.95rem 0 0.85rem;
+  position: relative;
+  text-align: center;
+}
+
+.auth-divider::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid rgba(104, 127, 159, 0.5);
+}
+
+.auth-divider span {
+  position: relative;
+  z-index: 1;
+  padding: 0 0.65rem;
+  background: rgba(12, 20, 34, 0.9);
+  color: #9eb6d4;
+  text-transform: lowercase;
+}
+
+.oauth-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.oauth-modern-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  font-weight: 700;
+}
+
+.oauth-logo {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.oauth-google-modern {
+  border-color: #395f9d;
+  background: linear-gradient(145deg, #152945, #152235);
+}
+
+.oauth-apple-modern {
+  border-color: #4d5c72;
+  background: linear-gradient(145deg, #1d2937, #161f2a);
+}
+
+.auth-link-btn {
+  margin-top: 0.85rem;
+  width: 100%;
+  background: transparent;
+  border-color: #3a4f72;
+  color: #b9cae0;
+}
