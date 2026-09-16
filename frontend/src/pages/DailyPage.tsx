@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import EvolminoBoard from "../components/EvolminoBoard";
-import type { PuzzlePayload, ValidationIssue } from "../lib/types";
+import type { DailyChallengePayload, ValidationIssue } from "../lib/types";
 
 function asSet(values: number[]): Set<number> {
   return new Set(values);
@@ -23,121 +23,171 @@ function formatSeconds(total: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-function rulesSeenKey(meEmail: string | null): string | null {
-  if (!meEmail) {
-    return null;
-  }
-  return `evolvle_rules_seen_${meEmail.toLowerCase()}`;
-}
-
 type Props = {
-  puzzle: PuzzlePayload | null;
+  challenge: DailyChallengePayload | null;
+  activeStageIndex: number;
   filled: Set<number>;
   issues: ValidationIssue[];
   result: string;
+  stageSolveSeconds: Array<number | null>;
+  totalElapsedSeconds: number;
+  totalSolvedSeconds: number | null;
+  hasStarted: boolean;
+  statusLoading: boolean;
+  transitionDirection: "left" | "right" | null;
   onFilledChange: (next: Set<number>) => void;
   onCheck: () => void;
   onReset: () => void;
-  hasStarted: boolean;
-  statusLoading: boolean;
-  solvedSeconds: number | null;
-  elapsedSeconds: number;
   onStartTimer: () => void;
-  meEmail: string | null;
+  onPrevStage: () => void;
+  onNextStage: () => void;
+  onSelectStage: (index: number) => void;
+  onShareResult: () => void;
+  shareBusy: boolean;
 };
 
 export default function DailyPage(props: Props) {
-  const [rulesOpen, setRulesOpen] = useState(true);
-  const givenSquares = useMemo(() => asSet(props.puzzle?.givenSquares ?? []), [props.puzzle]);
-  const givenShaded = useMemo(() => asSet(props.puzzle?.givenShaded ?? []), [props.puzzle]);
+  const stageCount = props.challenge?.stages.length ?? 0;
+  const stage = props.challenge?.stages[props.activeStageIndex] ?? null;
+
+  const givenSquares = useMemo(() => asSet(stage?.givenSquares ?? []), [stage]);
+  const givenShaded = useMemo(() => asSet(stage?.givenShaded ?? []), [stage]);
   const highlightedCells = useMemo(() => collectIssueCells(props.issues), [props.issues]);
 
-  function closeRules() {
-    const key = rulesSeenKey(props.meEmail);
-    if (key) {
-      localStorage.setItem(key, "1");
-    }
-    setRulesOpen(false);
-  }
+  const allSolved = props.totalSolvedSeconds !== null;
+  const boardLocked = props.statusLoading || (!props.hasStarted && !allSolved) || stage === null;
+  const canShowDailyActions = props.hasStarted && !allSolved && stage !== null && props.stageSolveSeconds[props.activeStageIndex] === null;
 
-  function openRules() {
-    setRulesOpen(true);
-  }
-
-  useEffect(() => {
-    const key = rulesSeenKey(props.meEmail);
-    if (key && localStorage.getItem(key) === "1") {
-      setRulesOpen(false);
-      return;
-    }
-    setRulesOpen(true);
-  }, [props.puzzle?.puzzleId, props.meEmail]);
-
-  if (!props.puzzle) {
+  if (!props.challenge || !stage) {
     return (
-      <section className="daily-play-wrap daily-play-wrap-single">
-        <section className="panel daily-play">
-          <h2>Daily Challenge</h2>
-          <p className="meta-line">Failed to load the daily puzzle.</p>
+      <section className="daily-page-shell daily-play-wrap daily-play-wrap-single">
+        <h1 className="daily-page-title">Daily Challenge</h1>
+        <section className="daily-play daily-play-plain">
+          <p className="meta-line">Daily challenge unavailable.</p>
         </section>
       </section>
     );
   }
 
   return (
-    <section className="daily-play-wrap daily-play-wrap-single">
-      <section className="panel daily-play">
-        <h2>Daily Challenge</h2>
-        <p className="meta-line">
-          Puzzle: <code>{props.puzzle.puzzleId}</code> · {props.puzzle.rows}×{props.puzzle.cols}
-        </p>
+    <section className="daily-page-shell daily-play-wrap daily-play-wrap-single">
+      <h1 className="daily-page-title">Daily Challenge</h1>
+      <section className={props.hasStarted && !allSolved ? "daily-play daily-play-plain daily-focus-mode" : "daily-play daily-play-plain"}>
+        {allSolved && (
+          <div className="daily-solved-banner" role="status" aria-live="polite">
+            <strong>🎉 Daily Complete!</strong>
+            <span>{formatSeconds(props.totalSolvedSeconds ?? 0)}</span>
+          </div>
+        )}
+
+        <div className="daily-stage-nav" aria-label="Daily challenge stages">
+          <button
+            type="button"
+            className="daily-stage-arrow"
+            onClick={props.onPrevStage}
+            disabled={props.activeStageIndex <= 0}
+            aria-label="Previous stage"
+          >
+            ←
+          </button>
+
+          <div className="daily-stage-pills">
+            {props.challenge.stages.map((entry, index) => {
+              const isActive = index === props.activeStageIndex;
+              const solvedSeconds = props.stageSolveSeconds[index];
+              const solved = solvedSeconds !== null;
+              const label = entry.stageLabel || `${entry.rows}×${entry.cols}`;
+              const className = [
+                "daily-stage-pill",
+                isActive ? "daily-stage-pill-active" : "",
+                solved ? "daily-stage-pill-solved" : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+
+              return (
+                <button key={entry.puzzleId} type="button" className={className} onClick={() => props.onSelectStage(index)}>
+                  <span>{label}</span>
+                  <small>{solved ? formatSeconds(solvedSeconds) : "--:--"}</small>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="daily-stage-arrow"
+            onClick={props.onNextStage}
+            disabled={props.activeStageIndex >= stageCount - 1}
+            aria-label="Next stage"
+          >
+            →
+          </button>
+        </div>
 
         <div className="timer-row timer-row-readonly">
-          <span className="timer-label">Timer</span>
-          <span className="timer-value">{formatSeconds(props.solvedSeconds ?? props.elapsedSeconds)}</span>
-          <button className="rules-toggle-btn" onClick={openRules}>Rules</button>
+          <span className="timer-label">Total Time</span>
+          <span className="timer-value">{formatSeconds(props.totalSolvedSeconds ?? props.totalElapsedSeconds)}</span>
         </div>
 
-        <div className="daily-board-shell">
+        <div className={boardLocked ? "daily-board-shell daily-board-shell-locked" : "daily-board-shell"}>
           {props.statusLoading && (
             <div className="daily-board-overlay">
-              <h3>Loading Daily Progress</h3>
-              <p className="meta-line">Checking your timer and solve state...</p>
+              <h3>Syncing Progress</h3>
+              <p className="meta-line">Restoring your daily challenge state...</p>
             </div>
           )}
 
-          {!props.statusLoading && !props.hasStarted && !props.solvedSeconds && (
+          {!props.statusLoading && !props.hasStarted && !allSolved && (
             <div className="daily-board-overlay">
-              <h3>Start Daily Puzzle</h3>
-              <p className="meta-line">Start the timer to begin solving.</p>
-              <button onClick={props.onStartTimer}>Start Puzzle</button>
+              <h3>Start Daily Challenge</h3>
+              <p className="meta-line">Solve 6×6, 8×8, then 10×10.</p>
+              <button onClick={props.onStartTimer}>Start Challenge</button>
             </div>
           )}
 
-          {!props.statusLoading && props.solvedSeconds !== null && (
-            <div className="daily-board-overlay daily-board-overlay-solved">
-              <h3>Already Solved</h3>
-              <p className="meta-line">Best time: {formatSeconds(props.solvedSeconds)}</p>
+          <div className={boardLocked ? "daily-board-content daily-board-content-hidden" : "daily-board-content"}>
+            <div
+              className={[
+                "daily-stage-board-frame",
+                props.transitionDirection === "left" ? "daily-stage-board-slide-left" : "",
+                props.transitionDirection === "right" ? "daily-stage-board-slide-right" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              key={stage.puzzleId}
+            >
+              <EvolminoBoard
+                rows={stage.rows}
+                cols={stage.cols}
+                givenSquares={givenSquares}
+                givenShaded={givenShaded}
+                arrowPaths={stage.arrowPaths}
+                filledCells={props.filled}
+                highlightedCells={highlightedCells}
+                disabled={props.statusLoading || !props.hasStarted || allSolved || props.stageSolveSeconds[props.activeStageIndex] !== null}
+                dimWhenDisabled={false}
+                onChange={props.onFilledChange}
+              />
             </div>
-          )}
-
-          <EvolminoBoard
-            rows={props.puzzle.rows}
-            cols={props.puzzle.cols}
-            givenSquares={givenSquares}
-            givenShaded={givenShaded}
-            arrowPaths={props.puzzle.arrowPaths}
-            filledCells={props.filled}
-            highlightedCells={highlightedCells}
-            disabled={props.statusLoading || !props.hasStarted || props.solvedSeconds !== null}
-            onChange={props.onFilledChange}
-          />
+          </div>
         </div>
 
-        <div className="actions actions-centered">
-          <button onClick={props.onCheck} disabled={props.statusLoading || !props.hasStarted || props.solvedSeconds !== null}>Check Answer</button>
-          <button onClick={props.onReset} disabled={props.statusLoading || !props.hasStarted || props.solvedSeconds !== null}>Reset</button>
-        </div>
+        {canShowDailyActions && (
+          <div className="actions actions-centered daily-focus-actions">
+            <button onClick={props.onCheck} disabled={props.statusLoading}>Check Solution</button>
+            <button onClick={props.onReset} disabled={props.statusLoading}>Reset</button>
+          </div>
+        )}
+
+        {allSolved && (
+          <div className="actions actions-centered daily-focus-actions">
+            <button onClick={props.onShareResult} disabled={props.shareBusy || props.statusLoading}>
+              {props.shareBusy ? "Sharing..." : "Share Result"}
+            </button>
+          </div>
+        )}
+
         {props.result && <div className="result">{props.result}</div>}
         {!!props.issues.length && (
           <ul className="validation-errors">
@@ -147,55 +197,6 @@ export default function DailyPage(props: Props) {
           </ul>
         )}
       </section>
-
-      {rulesOpen && (
-        <div className="modal-overlay" onClick={closeRules}>
-          <div className="rules-modal" onClick={(event) => event.stopPropagation()}>
-            <h3>How to Play Evolmino</h3>
-
-            <div className="rule-example">
-              <div className="rule-diagram rule-diagram-anchor">
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-arrow rule-arrow-long" />
-                <span className="rule-cell rule-cell-filled rule-cell-dotted" />
-              </div>
-              <p>Each polyomino must touch exactly one arrow anchor.</p>
-            </div>
-
-            <div className="rule-example">
-              <div className="rule-diagram rule-diagram-grow">
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-arrow" />
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-cell rule-cell-dotted" />
-              </div>
-              <p>Along an arrow, the next polyomino is the previous shape plus one cell.</p>
-            </div>
-
-            <div className="rule-example">
-              <div className="rule-diagram rule-diagram-count">
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-arrow" />
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-cell rule-cell-filled" />
-              </div>
-              <p>Every arrow must have at least two polyominoes touching it.</p>
-            </div>
-
-            <div className="rule-example">
-              <div className="rule-diagram rule-diagram-clue">
-                <span className="rule-cell rule-cell-filled" />
-                <span className="rule-cell rule-cell-shaded" />
-              </div>
-              <p>Filled clues stay filled. Shaded clues stay empty.</p>
-            </div>
-
-            <button onClick={closeRules}>Got it</button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }

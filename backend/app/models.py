@@ -22,6 +22,9 @@ class User(db.Model):
     auth_method = db.Column(db.String(24), nullable=False, default="password")
     oauth_provider = db.Column(db.String(24), nullable=True)
     oauth_subject = db.Column(db.String(255), nullable=True)
+    username = db.Column(db.String(80), unique=True, nullable=False)
+    username_changed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    profile_image_data = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
 
     stats = db.relationship("UserStats", back_populates="user", uselist=False, cascade="all, delete-orphan")
@@ -70,6 +73,18 @@ class DailyAttempt(db.Model):
     submitted_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
 
 
+class DailyChallengeProgress(db.Model):
+    __tablename__ = "daily_challenge_progress"
+    __table_args__ = (db.UniqueConstraint("user_id", "puzzle_date", name="uq_daily_challenge_user_date"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    puzzle_date = db.Column(db.String(10), nullable=False)
+    started_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
+    stage_times_json = db.Column(db.Text, nullable=False, default="[]")
+    completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
 class PuzzleRecord(db.Model):
     __tablename__ = "puzzle_records"
 
@@ -82,14 +97,6 @@ class PuzzleRecord(db.Model):
     seed = db.Column(db.Integer, nullable=False)
     payload_json = db.Column(db.Text, nullable=False)
     solution_json = db.Column(db.Text, nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
-
-
-class Friendship(db.Model):
-    __tablename__ = "friendships"
-
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
-    friend_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
 
 

@@ -10,6 +10,17 @@ export type PuzzlePayload = {
   arrowPaths: number[][];
 };
 
+export type DailyStagePayload = PuzzlePayload & {
+  stageIndex: number;
+  stageLabel: string;
+};
+
+export type DailyChallengePayload = {
+  date: string;
+  challengeId: string;
+  stages: DailyStagePayload[];
+};
+
 export type ValidationIssue = {
   code: string;
   message: string;
@@ -31,32 +42,10 @@ export type Stats = {
   winRate: number;
   avgSolveSeconds: number | null;
   lastPlayedDate: string | null;
-};
-
-export type MeResponse = {
-  user: { id: number; email: string };
-  stats: Stats;
-};
-
-export type Friend = {
-  id: number;
-  email: string;
-};
-
-export type DailyLeaderboardRow = {
-  userId: number;
-  email: string;
-  solveSeconds: number;
-  isYou: boolean;
-};
-
-export type DailyProgress = {
-  date: string;
-  puzzleId: string;
-  started: boolean;
-  startedAt: string | null;
-  serverNow: string;
-  solved: boolean;
-  bestSolveSeconds: number | null;
-  solutionCells: number[] | null;
+  recentSolveTimes: Array<{
+    puzzleDate: string;
+    solveSeconds: number;
+    challengeTotalSeconds?: number;
+    stageSolveSeconds?: Array<number | null> | null;
+  }>;
 };

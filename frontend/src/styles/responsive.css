@@ -3,27 +3,27 @@
     display: block;
   }
 
-  .side-nav {
+  .top-nav {
     position: fixed;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: auto;
-    width: 100%;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: nowrap;
+    height: 52px;
+    overflow-x: hidden;
+    padding: 0.2rem 0.4rem;
+    gap: 0.3rem;
+  }
+
+  .top-nav-main-group {
     overflow-x: auto;
-    border-right: none;
-    border-bottom: 1px solid #273244;
-    padding: 0.2rem 0.35rem;
-    gap: 0.2rem;
+    max-width: calc(100vw - 170px);
+    padding-bottom: 0.1rem;
   }
 
   .page {
     width: 100%;
     margin-left: 0;
-    padding-top: 2.8rem;
+  }
+
+  .page-topbar {
+    padding-top: 3.2rem;
   }
 
   .page-full {
@@ -31,15 +31,16 @@
   }
 
   .brand {
-    padding: 0.2rem 0.35rem;
-    font-size: 1rem;
+    padding: 0.1rem 0.2rem;
+    font-size: 0.88rem;
     flex: 0 0 auto;
   }
 
-  .nav-btn {
-    padding: 0.28rem 0.44rem;
-    font-size: 0.92rem;
-    border-radius: 8px;
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 0.95rem;
+    border-radius: 7px;
     flex: 0 0 auto;
   }
 
@@ -49,7 +50,7 @@
   }
 
   .cta-primary,
-  .cta-muted {
+  .cta-primary {
     width: min(260px, 100%);
   }
 
@@ -62,23 +63,17 @@
     gap: 0.3rem;
   }
 
-  .auth-email-row,
-  .auth-password-flow {
-    flex-direction: column;
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .auth-card {
-    width: calc(100% - 1rem);
+  .create-tool-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .auth-layout {
-    width: 100%;
-    justify-content: center;
-    gap: 0.35rem;
-  }
-
-  .landing-arrow {
-    font-size: 1.9rem;
+  .time-graph-y-label,
+  .time-graph-x-label {
+    font-size: 10px;
   }
 
   .side-art {
@@ -87,6 +82,12 @@
 
   .daily-play-wrap {
     margin: 0 -1.2rem;
+    overflow-x: hidden;
+  }
+
+  .daily-card,
+  .feature-play-card {
+    overflow-x: hidden;
   }
 
   .toast {

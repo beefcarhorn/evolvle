@@ -90,7 +90,7 @@ def generate_puzzle(
         time_limit_per_check=min(verify_time_limit, 8.0),
         max_checks=None,
         passes=2,
-        verbose=False,
+        verbose=True,
     )
     t_carve = time.perf_counter()
     logger.info(
@@ -311,13 +311,13 @@ def validate_submission(payload: dict, submitted: set[int]) -> list[dict]:
     return []
 
 
-def check_submission(payload: dict, solution_cells: set[int], filled_cells: list[int]) -> dict:
+def check_submission(payload: dict, solution_cells: set[int] | None, filled_cells: list[int]) -> dict:
     submitted = set(int(x) for x in filled_cells)
     issues = validate_submission(payload, submitted)
-    exact_match = submitted == solution_cells
+    exact_match = True if solution_cells is None else submitted == solution_cells
     return {
         "correct": exact_match and not issues,
-        "expectedCount": len(solution_cells),
+        "expectedCount": len(solution_cells) if solution_cells is not None else len(submitted),
         "submittedCount": len(submitted),
         "issues": issues,
     }

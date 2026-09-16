@@ -203,10 +203,18 @@ export default function SandboxBoard(props: Props) {
         {Array.from({ length: rows * cols }, (_, idx) => {
           const isBlock = blocks.has(idx);
           const isShaded = shaded.has(idx);
+          const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
+          const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
+          const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
+          const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
           const className = [
             "cell",
             isBlock ? "cell-filled" : "",
             isShaded ? "cell-given-shade" : "",
+            joinsShadedUp ? "cell-shaded-join-up" : "",
+            joinsShadedRight ? "cell-shaded-join-right" : "",
+            joinsShadedDown ? "cell-shaded-join-down" : "",
+            joinsShadedLeft ? "cell-shaded-join-left" : "",
             previewClass(idx),
           ]
             .filter(Boolean)

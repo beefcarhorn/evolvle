@@ -1,62 +1,113 @@
 .app-shell {
+  position: relative;
   display: block;
   min-height: 100vh;
 }
 
-.side-nav {
+.site-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.top-nav {
   position: fixed;
   left: 0;
+  right: 0;
   top: 0;
-  width: 220px;
-  height: 100vh;
-  border-right: 1px solid #273244;
+  height: 56px;
+  border-bottom: 1px solid #273244;
   background: rgba(12, 17, 26, 0.94);
   backdrop-filter: blur(8px);
-  padding: 1rem 0.75rem;
+  padding: 0.4rem 0.9rem;
   display: flex;
-  flex-direction: column;
-  gap: 0.42rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   z-index: 30;
 }
 
 .brand {
-  font-size: 1.35rem;
+  font-size: 1rem;
   font-weight: 800;
   color: #97d4ff;
-  padding: 0.5rem 0.75rem;
+  letter-spacing: 0.11em;
+  padding: 0.3rem 0.5rem;
 }
 
 .brand-button {
   background: transparent;
-  border: 1px solid transparent;
-  text-align: left;
+  border: none;
+  text-align: center;
   border-radius: 10px;
 }
 
-.nav-btn {
-  text-align: left;
+.top-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.top-nav-main-group {
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
-  padding: 0.6rem 0.78rem;
-  color: #b9c5d7;
   background: transparent;
+  color: #d2ddee;
+  font-size: 1.05rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
 }
 
-.nav-btn:hover {
+.icon-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.icon-btn svg path,
+.icon-btn svg circle,
+.icon-btn svg rect {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-btn:hover {
   background: #182436;
-  color: #ebf4ff;
+  color: #f1f6ff;
 }
 
-.nav-btn-active {
+.icon-btn-active {
   border-color: #3f638b;
   background: linear-gradient(135deg, #27486f, #1b2d46);
   color: #f3f8ff;
 }
 
+.icon-btn-action {
+  border-color: transparent;
+  background: transparent;
+}
+
 .page {
-  width: calc(100% - 220px);
-  margin-left: 220px;
+  width: 100%;
+  margin-left: 0;
   padding: 0 1.2rem 1.6rem;
+  position: relative;
+  z-index: 1;
+}
+
+.page-topbar {
+  padding-top: 3.8rem;
 }
 
 .page-full {
@@ -83,7 +134,6 @@
 .daily-play-wrap {
   margin: 0 -1.2rem;
   padding: 0 1.2rem 1.4rem;
-  background: linear-gradient(to bottom, #0c121c 0%, #0a1018 65%);
 }
 
 .daily-play-wrap-single {
@@ -98,6 +148,32 @@
   margin-top: 0.9rem;
 }
 
+.daily-page-shell {
+  max-width: 1080px;
+  margin: 1rem auto 0;
+  padding: 0.4rem 0.2rem 1.2rem;
+}
+
+.daily-page-title {
+  margin: 0 0 0.8rem;
+  text-align: center;
+  font-size: clamp(1.7rem, 4.7vw, 2.4rem);
+  letter-spacing: 0.04em;
+}
+
+.daily-play-plain {
+  background: transparent;
+  border: none;
+  padding: 0;
+  max-width: none;
+}
+
+.feature-page-shell {
+  max-width: 1080px;
+  margin: 1rem auto 0;
+  padding: 0.4rem 0.2rem 1.2rem;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -109,39 +185,146 @@
   justify-content: space-between;
 }
 
-.auth-row {
-  display: flex;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-}
-
-.oauth-row {
-  display: flex;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-  margin: 0.55rem 0;
-}
-
-.oauth-btn {
-  flex: 1 1 190px;
-  min-width: 180px;
-}
-
-.oauth-google {
-  border-color: #396dcb;
-  background: linear-gradient(145deg, #183c7d, #172f5d);
-}
-
-.oauth-apple {
-  border-color: #556781;
-  background: linear-gradient(145deg, #1e2938, #182231);
-}
-
 .custom-controls {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+
+.create-size-controls {
+  margin-bottom: 0.45rem;
+}
+
+.create-size-controls label {
+  font-size: 0.82rem;
+  color: #9fb2c9;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.create-size-controls input {
+  width: 86px;
+}
+
+.create-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.45rem 0 0.2rem;
+}
+
+.create-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 8px;
+  border: 1px solid #355171;
+  background: rgba(12, 20, 31, 0.86);
+  min-height: 38px;
+}
+
+.create-tool-btn:hover {
+  border-color: #4f79a6;
+  background: rgba(20, 33, 50, 0.92);
+}
+
+.create-tool-btn-active {
+  border-color: #76bbff;
+  box-shadow: 0 0 0 2px rgba(118, 187, 255, 0.22);
+  background: rgba(31, 61, 92, 0.78);
+}
+
+.create-tool-symbol {
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+
+.create-tool-symbol-block {
+  border: 2px solid #69c5ff;
+  box-shadow: inset 0 0 0 1px rgb(18 56 84 / 90%);
+  background: rgb(84 171 231 / 10%);
+}
+
+.create-tool-symbol-shaded {
+  border: 2px solid transparent;
+  background: #6c7f95;
+}
+
+.create-tool-symbol-arrow {
+  position: relative;
+  width: 18px;
+  height: 14px;
+}
+
+.create-tool-symbol-arrow::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 12px;
+  height: 2px;
+  background: #f7b64d;
+  transform: translateY(-50%);
+}
+
+.create-tool-symbol-arrow::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 7px solid #f7b64d;
+}
+
+.create-tool-symbol-erase {
+  border: 2px solid #ff8ea5;
+  background: rgb(255 142 165 / 12%);
+}
+
+.create-tool-label {
+  color: #d2e3f7;
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+
+.create-tool-key {
+  color: #95b7dc;
+  border: 1px solid #3f5b7c;
+  border-radius: 5px;
+  padding: 0.02rem 0.3rem;
+  font-size: 0.68rem;
+  background: rgba(12, 18, 29, 0.88);
+}
+
+.create-tool-meta {
+  margin-bottom: 0.55rem;
+}
+
+.create-board-shell {
+  width: 100vw;
+  margin-left: 50%;
+  transform: translateX(-50%);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.1rem 0 0.2rem;
+}
+
+.create-board-center {
+  width: max-content;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.create-board-center .board-wrap {
+  margin: 0 auto;
 }
 
 .custom-controls label {

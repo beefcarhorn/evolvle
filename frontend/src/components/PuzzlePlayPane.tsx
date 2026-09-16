@@ -17,12 +17,6 @@ function collectIssueCells(issues: ValidationIssue[]): Set<number> {
   return out;
 }
 
-function formatSeconds(total: number): string {
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
 type Props = {
   title: string;
   puzzle: PuzzlePayload | null;
@@ -32,12 +26,6 @@ type Props = {
   onFilledChange: (next: Set<number>) => void;
   onCheck: () => void;
   onReset: () => void;
-  timer?: {
-    startedAtMs: number | null;
-    elapsedSeconds: number;
-    locked: boolean;
-    onStart: () => void;
-  };
 };
 
 export default function PuzzlePlayPane({
@@ -49,7 +37,6 @@ export default function PuzzlePlayPane({
   onFilledChange,
   onCheck,
   onReset,
-  timer,
 }: Props) {
   const givenSquares = useMemo(() => asSet(puzzle?.givenSquares ?? []), [puzzle]);
   const givenShaded = useMemo(() => asSet(puzzle?.givenShaded ?? []), [puzzle]);
@@ -57,7 +44,7 @@ export default function PuzzlePlayPane({
 
   if (!puzzle) {
     return (
-      <section className="panel">
+      <section className="feature-play-card">
         <h2>{title}</h2>
         <p className="meta-line">No puzzle loaded yet.</p>
       </section>
@@ -65,19 +52,11 @@ export default function PuzzlePlayPane({
   }
 
   return (
-    <section className="panel daily-play">
+    <section className="feature-play-card daily-play">
       <h2>{title}</h2>
       <p className="meta-line">
         Puzzle: <code>{puzzle.puzzleId}</code> · {puzzle.rows}×{puzzle.cols}
       </p>
-      {timer && (
-        <div className="timer-row">
-          <button onClick={timer.onStart} disabled={timer.locked}>
-            {timer.startedAtMs === null ? "Start Timer" : timer.locked ? "Timer Running" : "Restart Timer"}
-          </button>
-          <span className="timer-value">{formatSeconds(timer.elapsedSeconds)}</span>
-        </div>
-      )}
       <EvolminoBoard
         rows={puzzle.rows}
         cols={puzzle.cols}

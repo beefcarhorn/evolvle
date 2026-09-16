@@ -12,6 +12,7 @@ class Settings:
     database_url: str
     cors_origins: list[str]
     daily_size: int
+    daily_sizes: list[int]
     daily_min_arrows: int
     daily_verify_time_limit: float
     frontend_base_url: str
@@ -29,11 +30,25 @@ def load_settings() -> Settings:
     )
     cors_origins = [part.strip() for part in raw_origins.split(",") if part.strip()]
 
+    raw_daily_sizes = os.getenv("DAILY_SIZES", "6,8,10")
+    parsed_daily_sizes: list[int] = []
+    for part in raw_daily_sizes.split(","):
+        value = part.strip()
+        if not value:
+            continue
+        try:
+            parsed_daily_sizes.append(max(4, int(value)))
+        except ValueError:
+            continue
+    if not parsed_daily_sizes:
+        parsed_daily_sizes = [6, 8, 10]
+
     return Settings(
         secret_key=os.getenv("EVOLMINO_SECRET_KEY", "dev-secret-change-me"),
         database_url=os.getenv("DATABASE_URL", "sqlite:///evolmino.db"),
         cors_origins=cors_origins,
         daily_size=int(os.getenv("DAILY_SIZE", "8")),
+        daily_sizes=parsed_daily_sizes,
         daily_min_arrows=int(os.getenv("DAILY_MIN_ARROWS", "2")),
         daily_verify_time_limit=float(os.getenv("DAILY_VERIFY_TIME_LIMIT", "10.0")),
         frontend_base_url=os.getenv("FRONTEND_BASE_URL", "http://localhost:5173"),

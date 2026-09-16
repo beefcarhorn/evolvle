@@ -33,6 +33,20 @@ python prewarm_daily.py --days 3
 ```
 
 This generates/stores today + the next N-1 days if missing.
+Each daily now prewarms three challenge boards: `6x6`, `8x8`, and `10x10`.
+
+You can also run the included cron helper script:
+
+```bash
+cd backend
+./prewarm_daily_cron.sh
+```
+
+Sample cron (runs at 00:03 daily server time):
+
+```cron
+3 0 * * * /path/to/repo/backend/prewarm_daily_cron.sh
+```
 
 ### Frontend setup
 

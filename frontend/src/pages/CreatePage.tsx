@@ -1,25 +1,9 @@
 import SandboxBoard from "../components/SandboxBoard";
 import CodeBox from "../components/CodeBox";
-import PuzzlePlayPane from "../components/PuzzlePlayPane";
-import type { PuzzlePayload, ValidationIssue } from "../lib/types";
 
-type CreateMode = "random" | "sandbox";
 type SandboxTool = "block" | "shaded" | "erase" | "arrow";
 
 type Props = {
-  createMode: CreateMode;
-  setCreateMode: (mode: CreateMode) => void;
-  createUseSize: boolean;
-  setCreateUseSize: (next: boolean) => void;
-  createSize: string;
-  setCreateSize: (next: string) => void;
-  createRows: string;
-  setCreateRows: (next: string) => void;
-  createCols: string;
-  setCreateCols: (next: string) => void;
-  createMinArrows: string;
-  setCreateMinArrows: (next: string) => void;
-  onGenerateRandom: () => void;
   sandboxRows: string;
   setSandboxRows: (next: string) => void;
   sandboxCols: string;
@@ -32,84 +16,102 @@ type Props = {
   setSandboxShaded: (next: Set<number>) => void;
   sandboxArrows: number[][];
   setSandboxArrows: (next: number[][]) => void;
-  onApplySandboxSize: () => void;
   onCreateSandbox: () => void;
   latestCreateCode: string;
   onCopyCreateCode: () => void;
-  puzzle: PuzzlePayload | null;
-  filled: Set<number>;
-  issues: ValidationIssue[];
-  result: string;
-  onFilledChange: (next: Set<number>) => void;
-  onCheck: () => void;
-  onReset: () => void;
   onSandboxCommit: () => void;
 };
 
+const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
+  { tool: "block", label: "Block", keybind: "B" },
+  { tool: "shaded", label: "Shaded", keybind: "S" },
+  { tool: "arrow", label: "Arrow", keybind: "A" },
+  { tool: "erase", label: "Erase", keybind: "E" },
+];
+
+function parseGridDimension(value: string, fallback = 8): number {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed)) {
+    return Math.max(4, fallback);
+  }
+  return Math.max(4, parsed);
+}
+
 export default function CreatePage(props: Props) {
   return (
-    <section className="panel tab-panel">
-      <h2>Create Puzzle</h2>
-      <div className="row">
-        <button className={props.createMode === "random" ? "nav-btn nav-btn-active" : "nav-btn"} onClick={() => props.setCreateMode("random")}>Random</button>
-        <button className={props.createMode === "sandbox" ? "nav-btn nav-btn-active" : "nav-btn"} onClick={() => props.setCreateMode("sandbox")}>Sandbox</button>
-      </div>
+    <section className="feature-page-shell">
+      <div className="feature-card tab-panel">
+        <h2>Create Puzzle</h2>
 
-      {props.createMode === "random" ? (
-        <div className="custom-controls">
-          <label><input type="checkbox" checked={props.createUseSize} onChange={(e) => props.setCreateUseSize(e.target.checked)} />Use square size</label>
-          {props.createUseSize ? (
-            <input value={props.createSize} onChange={(e) => props.setCreateSize(e.target.value)} placeholder="size" />
-          ) : (
-            <>
-              <input value={props.createRows} onChange={(e) => props.setCreateRows(e.target.value)} placeholder="rows" />
-              <input value={props.createCols} onChange={(e) => props.setCreateCols(e.target.value)} placeholder="cols" />
-            </>
-          )}
-          <input value={props.createMinArrows} onChange={(e) => props.setCreateMinArrows(e.target.value)} placeholder="min arrows" />
-          <button onClick={props.onGenerateRandom}>Generate</button>
-        </div>
-      ) : (
-        <>
-          <div className="custom-controls">
-            <input value={props.sandboxRows} onChange={(e) => props.setSandboxRows(e.target.value)} placeholder="rows" />
-            <input value={props.sandboxCols} onChange={(e) => props.setSandboxCols(e.target.value)} placeholder="cols" />
-            <button onClick={props.onApplySandboxSize}>Apply Size</button>
-            <button onClick={() => { props.setSandboxBlocks(new Set()); props.setSandboxShaded(new Set()); props.setSandboxArrows([]); props.onSandboxCommit(); }}>Clear</button>
-            <button onClick={props.onCreateSandbox}>Create Code</button>
-          </div>
-          <p className="meta-line">
-            Tools: <code>B</code> Block, <code>S</code> Shaded, <code>A</code> Arrow, <code>E</code> Erase · Undo: <code>Ctrl/Cmd+Z</code> · Redo: <code>Ctrl+Y</code> / <code>Ctrl/Cmd+Shift+Z</code>
-          </p>
-          <SandboxBoard
-            rows={Math.max(4, parseInt(props.sandboxRows || "8", 10))}
-            cols={Math.max(4, parseInt(props.sandboxCols || "8", 10))}
-            blocks={props.sandboxBlocks}
-            shaded={props.sandboxShaded}
-            arrowPaths={props.sandboxArrows}
-            tool={props.sandboxTool}
-            onBlocksChange={props.setSandboxBlocks}
-            onShadedChange={props.setSandboxShaded}
-            onArrowPathsChange={props.setSandboxArrows}
-            onCommit={props.onSandboxCommit}
+        <div className="custom-controls create-size-controls">
+          <label htmlFor="sandbox-rows">Rows</label>
+          <input
+            id="sandbox-rows"
+            value={props.sandboxRows}
+            onChange={(e) => props.setSandboxRows(e.target.value)}
+            placeholder="rows"
           />
-        </>
-      )}
+          <label htmlFor="sandbox-cols">Cols</label>
+          <input
+            id="sandbox-cols"
+            value={props.sandboxCols}
+            onChange={(e) => props.setSandboxCols(e.target.value)}
+            placeholder="cols"
+          />
+          <button
+            onClick={() => {
+              props.setSandboxBlocks(new Set());
+              props.setSandboxShaded(new Set());
+              props.setSandboxArrows([]);
+              props.onSandboxCommit();
+            }}
+          >
+            Clear
+          </button>
+          <button onClick={props.onCreateSandbox}>Create Code</button>
+        </div>
 
-      <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} />
+        <div className="create-tool-grid" role="toolbar" aria-label="Sandbox drawing tools">
+          {TOOLS.map((entry) => {
+            const active = props.sandboxTool === entry.tool;
+            return (
+              <button
+                key={entry.tool}
+                type="button"
+                className={active ? "create-tool-btn create-tool-btn-active" : "create-tool-btn"}
+                onClick={() => props.setSandboxTool(entry.tool)}
+              >
+                <span className={`create-tool-symbol create-tool-symbol-${entry.tool}`} aria-hidden="true" />
+                <span className="create-tool-label">{entry.label}</span>
+                <code className="create-tool-key">{entry.keybind}</code>
+              </button>
+            );
+          })}
+        </div>
 
-      {props.puzzle && (
-        <PuzzlePlayPane
-          title="Generated Puzzle"
-          puzzle={props.puzzle}
-          filled={props.filled}
-          issues={props.issues}
-          result={props.result}
-          onFilledChange={props.onFilledChange}
-          onCheck={props.onCheck}
-          onReset={props.onReset}
-        />
-      )}
+        <p className="meta-line create-tool-meta">
+          Undo: <code>Ctrl/Cmd+Z</code> · Redo: <code>Ctrl+Y</code> / <code>Ctrl/Cmd+Shift+Z</code>
+        </p>
+
+        <div className="create-board-shell">
+          <div className="create-board-center">
+            <SandboxBoard
+              rows={parseGridDimension(props.sandboxRows || "8")}
+              cols={parseGridDimension(props.sandboxCols || "8")}
+              blocks={props.sandboxBlocks}
+              shaded={props.sandboxShaded}
+              arrowPaths={props.sandboxArrows}
+              tool={props.sandboxTool}
+              onBlocksChange={props.setSandboxBlocks}
+              onShadedChange={props.setSandboxShaded}
+              onArrowPathsChange={props.setSandboxArrows}
+              onCommit={props.onSandboxCommit}
+            />
+          </div>
+        </div>
+
+        <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} />
+      </div>
     </section>
   );
 }

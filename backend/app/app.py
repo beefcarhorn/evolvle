@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import random
+import re
 import secrets
 import threading
 import time
@@ -12,7 +13,7 @@ from urllib import parse, request as urlrequest
 
 from flask import Flask, g, redirect, request
 from flask_cors import CORS
-from sqlalchemy import and_, inspect, or_
+from sqlalchemy import and_, func, inspect
 from sqlalchemy.exc import IntegrityError
 
 from .auth import create_session, destroy_session, require_auth
@@ -29,7 +30,7 @@ from .evolmino_service import (
     serialize_payload,
     serialize_solution,
 )
-from .models import DailyAttempt, EmailVerification, Friendship, PuzzleRecord, PuzzleStart, User, UserStats, db, now_utc
+from .models import DailyAttempt, DailyChallengeProgress, EmailVerification, PuzzleRecord, PuzzleStart, User, UserStats, db, now_utc
 
 
 def create_app() -> Flask:
@@ -67,27 +68,126 @@ def create_app() -> Flask:
             alter_stmts.append("ALTER TABLE users ADD COLUMN oauth_provider VARCHAR(24)")
         if "oauth_subject" not in user_cols:
             alter_stmts.append("ALTER TABLE users ADD COLUMN oauth_subject VARCHAR(255)")
+        if "username" not in user_cols:
+            alter_stmts.append("ALTER TABLE users ADD COLUMN username VARCHAR(80)")
+        if "username_changed_at" not in user_cols:
+            alter_stmts.append("ALTER TABLE users ADD COLUMN username_changed_at DATETIME")
+        if "profile_image_data" not in user_cols:
+            alter_stmts.append("ALTER TABLE users ADD COLUMN profile_image_data TEXT")
         if alter_stmts:
             with db.engine.begin() as conn:
                 for stmt in alter_stmts:
                     conn.exec_driver_sql(stmt)
+
+        backfill_adjectives = [
+            "brisk", "amber", "quiet", "rapid", "silver", "gentle", "curious", "steady", "mellow", "lucky",
+            "bold", "fuzzy", "bright", "clever", "happy", "calm", "eager", "spry", "vivid", "golden",
+        ]
+        backfill_nouns = [
+            "meadow", "river", "comet", "forest", "ocean", "panda", "falcon", "maple", "thunder", "breeze",
+            "harbor", "sunrise", "willow", "valley", "lantern", "rook", "glacier", "trail", "ember", "canyon",
+        ]
+
+        def _legacy_make_username(local_used: set[str]) -> str:
+            rng = random.SystemRandom()
+            for _ in range(60):
+                candidate = f"{rng.choice(backfill_adjectives)}_{rng.choice(backfill_adjectives)}_{rng.choice(backfill_nouns)}"
+                if len(candidate) > 16:
+                    continue
+                lowered = candidate.lower()
+                if lowered in local_used:
+                    continue
+                existing = User.query.filter(func.lower(User.username) == lowered).first()
+                if existing is None:
+                    local_used.add(lowered)
+                    return candidate
+            fallback = f"player_{secrets.token_hex(4)}"[:16]
+            local_used.add(fallback.lower())
+            return fallback
+
+        all_users = User.query.order_by(User.id.asc()).all()
+        used_usernames = {
+            str(user.username).strip().lower()
+            for user in all_users
+            if user.username and str(user.username).strip()
+        }
+        did_backfill = False
+        for user in all_users:
+            if not user.username:
+                user.username = _legacy_make_username(used_usernames)
+                did_backfill = True
+        if did_backfill:
+            db.session.commit()
+
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username)")
 
     inflight_lock = threading.Lock()
     inflight_events: dict[str, threading.Event] = {}
     oauth_state_lock = threading.Lock()
     oauth_states: dict[str, dict[str, str | float]] = {}
 
-    def friendship_pair(a: int, b: int) -> tuple[int, int]:
-        return (a, b) if a < b else (b, a)
+    adjective_words = [
+        "brisk", "amber", "quiet", "rapid", "silver", "gentle", "curious", "steady", "mellow", "lucky",
+        "bold", "fuzzy", "bright", "clever", "happy", "calm", "eager", "spry", "vivid", "golden",
+    ]
+    noun_words = [
+        "meadow", "river", "comet", "forest", "ocean", "panda", "falcon", "maple", "thunder", "breeze",
+        "harbor", "sunrise", "willow", "valley", "lantern", "rook", "glacier", "trail", "ember", "canyon",
+    ]
+    username_regex = re.compile(r"^[A-Za-z0-9_]{3,16}$")
+    username_change_cooldown = timedelta(days=30)
 
-    def friend_ids_for_user(user_id: int) -> list[int]:
-        rows = Friendship.query.filter(
-            or_(Friendship.user_id == user_id, Friendship.friend_id == user_id)
-        ).all()
-        ids = []
-        for row in rows:
-            ids.append(row.friend_id if row.user_id == user_id else row.user_id)
-        return ids
+    def sanitize_username(value: str) -> str:
+        return str(value or "").strip()[:16]
+
+    def valid_username(value: str) -> bool:
+        return bool(username_regex.fullmatch(value))
+
+    def username_next_change_at(user: User) -> datetime | None:
+        if user.username_changed_at is None:
+            return None
+        available_at = as_aware(user.username_changed_at) + username_change_cooldown
+        if available_at <= now_utc():
+            return None
+        return available_at
+
+    def serialize_user(user: User) -> dict[str, object]:
+        next_change_at = username_next_change_at(user)
+        return {
+            "id": user.id,
+            "email": user.email,
+            "username": display_name_for_user(user),
+            "profileImageData": user.profile_image_data,
+            "usernameNextChangeAt": next_change_at.isoformat() if next_change_at else None,
+        }
+
+    def display_name_for_user(user: User) -> str:
+        username = str(user.username or "").strip()
+        return username or user.email
+
+    def _dummy_username_candidate() -> str:
+        rng = random.SystemRandom()
+        return f"{rng.choice(adjective_words)}_{rng.choice(adjective_words)}_{rng.choice(noun_words)}"
+
+    def _make_unique_dummy_username(local_used: set[str] | None = None) -> str:
+        if local_used is None:
+            local_used = set()
+        for _ in range(60):
+            candidate = sanitize_username(_dummy_username_candidate())
+            if not valid_username(candidate):
+                continue
+            lowered = candidate.lower()
+            if lowered in local_used:
+                continue
+            existing = User.query.filter(func.lower(User.username) == lowered).first()
+            if existing is None:
+                local_used.add(lowered)
+                return candidate
+        fallback = f"player_{secrets.token_hex(4)}"[:16]
+        lowered_fallback = fallback.lower()
+        local_used.add(lowered_fallback)
+        return fallback
 
     def generate_verification_code() -> str:
         return f"{random.SystemRandom().randrange(100000, 1000000)}"
@@ -208,6 +308,7 @@ def create_app() -> Flask:
             user.auth_method = "oauth"
             user.oauth_provider = provider
             user.oauth_subject = subject or f"{provider}:{email}"
+            user.username = _make_unique_dummy_username()
             db.session.add(user)
             db.session.flush()
             db.session.add(UserStats(user_id=user.id))
@@ -278,10 +379,46 @@ def create_app() -> Flask:
             return None, None, "Google account did not return an email."
         return email, subject or None, None
 
-    def get_or_create_daily_record(puzzle_date: str) -> PuzzleRecord:
-        rows = settings.daily_size
-        cols = settings.daily_size
-        min_arrows = settings.daily_min_arrows
+    def daily_stage_specs() -> list[dict[str, int]]:
+        sizes = [max(4, int(value)) for value in settings.daily_sizes]
+        return [
+            {
+                "rows": size,
+                "cols": size,
+                "min_arrows": settings.daily_min_arrows,
+            }
+            for size in sizes
+        ]
+
+    def default_stage_times() -> list[int | None]:
+        return [None for _ in daily_stage_specs()]
+
+    def load_stage_times(raw: str | None) -> list[int | None]:
+        default = default_stage_times()
+        if not raw:
+            return default
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return default
+        if not isinstance(parsed, list):
+            return default
+
+        out = default[:]
+        for index, value in enumerate(parsed[: len(out)]):
+            if value is None:
+                out[index] = None
+                continue
+            try:
+                out[index] = max(0, int(value))
+            except (TypeError, ValueError):
+                out[index] = None
+        return out
+
+    def dump_stage_times(values: list[int | None]) -> str:
+        return json.dumps([None if value is None else max(0, int(value)) for value in values], separators=(",", ":"))
+
+    def get_or_create_daily_record(puzzle_date: str, *, rows: int, cols: int, min_arrows: int) -> PuzzleRecord:
         puzzle_id = make_daily_puzzle_id(puzzle_date, rows, cols, min_arrows)
 
         existing = db.session.get(PuzzleRecord, puzzle_id)
@@ -363,6 +500,19 @@ def create_app() -> Flask:
             if event is not None:
                 event.set()
 
+    def get_or_create_daily_records(puzzle_date: str) -> list[PuzzleRecord]:
+        records: list[PuzzleRecord] = []
+        for spec in daily_stage_specs():
+            records.append(
+                get_or_create_daily_record(
+                    puzzle_date,
+                    rows=spec["rows"],
+                    cols=spec["cols"],
+                    min_arrows=spec["min_arrows"],
+                )
+            )
+        return records
+
     def prewarm_future_days_async(base_date: str, days_ahead: int = 2) -> None:
         try:
             base = date.fromisoformat(base_date)
@@ -374,13 +524,67 @@ def create_app() -> Flask:
                 for offset in range(1, days_ahead + 1):
                     target = (base + timedelta(days=offset)).isoformat()
                     try:
-                        get_or_create_daily_record(target)
+                        get_or_create_daily_records(target)
                         logger.info("[daily %s] prewarmed day +%s (%s)", base_date, offset, target)
                     except Exception as exc:  # noqa: BLE001
                         logger.info("[daily %s] prewarm failed for %s: %s", base_date, target, exc)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
+
+    def get_or_create_daily_challenge_progress(user_id: int, puzzle_date: str) -> DailyChallengeProgress:
+        row = DailyChallengeProgress.query.filter_by(user_id=user_id, puzzle_date=puzzle_date).first()
+        if row is None:
+            row = DailyChallengeProgress(
+                user_id=user_id,
+                puzzle_date=puzzle_date,
+                stage_times_json=dump_stage_times(default_stage_times()),
+            )
+            db.session.add(row)
+            db.session.flush()
+        return row
+
+    def get_or_create_stats_row(user_id: int) -> UserStats:
+        stats = UserStats.query.filter_by(user_id=user_id).first()
+        if stats is None:
+            stats = UserStats(user_id=user_id)
+            db.session.add(stats)
+            db.session.flush()
+        return stats
+
+    def record_daily_challenge_win(user_id: int, puzzle_date: str, total_seconds: int) -> UserStats:
+        existing = (
+            DailyAttempt.query.filter(
+                and_(
+                    DailyAttempt.user_id == user_id,
+                    DailyAttempt.puzzle_date == puzzle_date,
+                    DailyAttempt.solved.is_(True),
+                )
+            )
+            .order_by(DailyAttempt.submitted_at.asc())
+            .first()
+        )
+        stats = get_or_create_stats_row(user_id)
+        if existing is not None:
+            return stats
+
+        db.session.add(
+            DailyAttempt(
+                user_id=user_id,
+                puzzle_date=puzzle_date,
+                solved=True,
+                solve_seconds=max(0, total_seconds),
+            )
+        )
+
+        stats.games_played += 1
+        stats.games_won += 1
+        stats.total_solve_seconds += max(0, total_seconds)
+        if stats.last_played_date != puzzle_date:
+            stats.current_streak += 1
+            stats.max_streak = max(stats.max_streak, stats.current_streak)
+        stats.last_played_date = puzzle_date
+        return stats
 
     @app.get("/api/health")
     def health():
@@ -401,6 +605,7 @@ def create_app() -> Flask:
         user = User(email=email)
         user.set_password(password)
         user.auth_method = "password"
+        user.username = _make_unique_dummy_username()
         db.session.add(user)
         db.session.flush()
         db.session.add(UserStats(user_id=user.id))
@@ -486,6 +691,7 @@ def create_app() -> Flask:
             user = User(email=email)
             user.set_password(password)
             user.auth_method = "password"
+            user.username = _make_unique_dummy_username()
             db.session.add(user)
             db.session.flush()
             db.session.add(UserStats(user_id=user.id))
@@ -665,23 +871,91 @@ def create_app() -> Flask:
     def me():
         stats = UserStats.query.filter_by(user_id=g.current_user.id).first()
         return {
-            "user": {
-                "id": g.current_user.id,
-                "email": g.current_user.email,
-            },
-            "stats": _serialize_stats(stats),
+            "user": serialize_user(g.current_user),
+            "stats": _serialize_stats(stats, g.current_user.id),
+        }
+
+    @app.post("/api/me/username-suggest")
+    @require_auth
+    def me_username_suggest():
+        return {"username": _make_unique_dummy_username()}
+
+    @app.post("/api/me/profile")
+    @require_auth
+    def me_profile_update():
+        payload = request.get_json(silent=True) or {}
+        has_username = "username" in payload
+        has_profile = "profileImageData" in payload
+        requested_username = payload.get("username")
+        requested_profile = payload.get("profileImageData")
+
+        if has_username and requested_username is not None:
+            requested_value = str(requested_username).strip()
+            current_value = str(g.current_user.username or "").strip()
+            if requested_value != current_value:
+                next_change_at = username_next_change_at(g.current_user)
+                if next_change_at is not None:
+                    return {
+                        "error": "username can only be changed every 30 days",
+                        "usernameNextChangeAt": next_change_at.isoformat(),
+                    }, 429
+
+                username = sanitize_username(requested_value)
+                if not valid_username(username):
+                    return {"error": "username must be 3-16 characters using only letters, numbers, and underscores"}, 400
+                existing = User.query.filter(func.lower(User.username) == username.lower(), User.id != g.current_user.id).first()
+                if existing is not None:
+                    return {"error": "username already taken"}, 409
+                g.current_user.username = username
+                g.current_user.username_changed_at = now_utc()
+
+        if has_profile:
+            if requested_profile is None or requested_profile == "":
+                g.current_user.profile_image_data = None
+            else:
+                profile_value = str(requested_profile)
+                if not profile_value.startswith("data:image/"):
+                    return {"error": "profile image must be an image data URL"}, 400
+                if len(profile_value) > 1_500_000:
+                    return {"error": "profile image is too large"}, 400
+                g.current_user.profile_image_data = profile_value
+
+        db.session.commit()
+        return {
+            "ok": True,
+            "user": serialize_user(g.current_user),
         }
 
     @app.get("/api/puzzle/today")
     def puzzle_today():
         puzzle_date = request.args.get("date") or date.today().isoformat()
         t0 = time.perf_counter()
-        record = get_or_create_daily_record(puzzle_date)
-        payload = deserialize_payload(record.payload_json)
-        logger.info("[daily %s] served in %.2fs (%s)", puzzle_date, time.perf_counter() - t0, record.puzzle_id)
+        records = get_or_create_daily_records(puzzle_date)
+        stage_specs = daily_stage_specs()
+        stages = []
+        for index, record in enumerate(records):
+            payload = deserialize_payload(record.payload_json)
+            spec = stage_specs[index]
+            stages.append(
+                {
+                    **payload,
+                    "stageIndex": index,
+                    "stageLabel": f"{spec['rows']}×{spec['cols']}",
+                }
+            )
+        logger.info(
+            "[daily %s] served in %.2fs (%s)",
+            puzzle_date,
+            time.perf_counter() - t0,
+            ", ".join(record.puzzle_id for record in records),
+        )
         if puzzle_date == date.today().isoformat():
             prewarm_future_days_async(puzzle_date, days_ahead=2)
-        return payload
+        return {
+            "date": puzzle_date,
+            "challengeId": f"daily:{puzzle_date}:triple",
+            "stages": stages,
+        }
 
     @app.get("/api/puzzle/by-code/<code>")
     def puzzle_by_code(code: str):
@@ -754,6 +1028,7 @@ def create_app() -> Flask:
 
         given_squares = sorted({int(x) for x in payload.get("givenSquares", []) if 0 <= int(x) < rows * cols})
         given_shaded = sorted({int(x) for x in payload.get("givenShaded", []) if 0 <= int(x) < rows * cols})
+        has_solution = "solutionCells" in payload and payload.get("solutionCells") is not None
         solution_cells = sorted({int(x) for x in payload.get("solutionCells", []) if 0 <= int(x) < rows * cols})
 
         if set(given_squares) & set(given_shaded):
@@ -782,6 +1057,8 @@ def create_app() -> Flask:
             "arrowPaths": arrow_paths,
         }
 
+        stored_solution = set(solution_cells) if has_solution else set()
+
         record = PuzzleRecord(
             puzzle_id=puzzle_id,
             kind="manual",
@@ -791,7 +1068,7 @@ def create_app() -> Flask:
             min_arrows=max(1, len(arrow_paths)),
             seed=0,
             payload_json=serialize_payload(out_payload),
-            solution_json=serialize_solution(set(solution_cells)),
+            solution_json=serialize_solution(stored_solution),
         )
         db.session.add(record)
         db.session.commit()
@@ -810,14 +1087,17 @@ def create_app() -> Flask:
         if record is None:
             # fallback for older clients that only send date
             puzzle_date = str(payload.get("date") or date.today().isoformat())
-            record = get_or_create_daily_record(puzzle_date)
+            fallback_records = get_or_create_daily_records(puzzle_date)
+            record = fallback_records[min(1, len(fallback_records) - 1)] if fallback_records else None
 
         if record is None:
             return {"error": "puzzle not found"}, 404
 
+        solution_cells = deserialize_solution(record.solution_json)
+        uses_rule_only_validation = record.kind in {"custom", "manual"}
         result = check_submission(
             deserialize_payload(record.payload_json),
-            deserialize_solution(record.solution_json),
+            None if uses_rule_only_validation else solution_cells,
             filled_cells,
         )
         return result
@@ -827,17 +1107,25 @@ def create_app() -> Flask:
     def puzzle_submit():
         payload = request.get_json(silent=True) or {}
         puzzle_id = str(payload.get("puzzleId") or "").strip()
-        puzzle_date = str(payload.get("date") or date.today().isoformat())
+        requested_date = str(payload.get("date") or date.today().isoformat())
         filled_cells = [int(x) for x in payload.get("filledCells", [])]
         fallback_solve_seconds = int(payload.get("solveSeconds") or 0)
 
         record = db.session.get(PuzzleRecord, puzzle_id) if puzzle_id else None
         if record is None:
-            record = get_or_create_daily_record(puzzle_date)
+            fallback_records = get_or_create_daily_records(requested_date)
+            record = fallback_records[min(1, len(fallback_records) - 1)] if fallback_records else None
 
+        if record is None:
+            return {"error": "puzzle not found"}, 404
+
+        attempt_date = record.puzzle_date or requested_date
+
+        solution_cells = deserialize_solution(record.solution_json)
+        uses_rule_only_validation = record.kind in {"custom", "manual"}
         result = check_submission(
             deserialize_payload(record.payload_json),
-            deserialize_solution(record.solution_json),
+            None if uses_rule_only_validation else solution_cells,
             filled_cells,
         )
 
@@ -849,8 +1137,8 @@ def create_app() -> Flask:
             ).first()
             if start_row is not None:
                 solve_seconds = max(0, int((now_utc() - as_aware(start_row.started_at)).total_seconds()))
-            elif fallback_solve_seconds > 0:
-                solve_seconds = fallback_solve_seconds
+            else:
+                solve_seconds = max(0, fallback_solve_seconds)
 
         stats = UserStats.query.filter_by(user_id=g.current_user.id).first()
         if not stats:
@@ -859,7 +1147,7 @@ def create_app() -> Flask:
 
         attempt = DailyAttempt(
             user_id=g.current_user.id,
-            puzzle_date=record.puzzle_date or puzzle_date,
+            puzzle_date=attempt_date,
             solved=bool(result["correct"]),
             solve_seconds=solve_seconds if result["correct"] else None,
         )
@@ -869,18 +1157,18 @@ def create_app() -> Flask:
         if result["correct"]:
             stats.games_won += 1
             stats.total_solve_seconds += max(0, solve_seconds or 0)
-            if stats.last_played_date != puzzle_date:
+            if stats.last_played_date != attempt_date:
                 stats.current_streak += 1
                 stats.max_streak = max(stats.max_streak, stats.current_streak)
         else:
             stats.current_streak = 0
 
-        stats.last_played_date = puzzle_date
+        stats.last_played_date = attempt_date
         db.session.commit()
 
         return {
             "result": result,
-            "stats": _serialize_stats(stats),
+            "stats": _serialize_stats(stats, g.current_user.id),
         }
 
     @app.post("/api/puzzle/start")
@@ -932,123 +1220,196 @@ def create_app() -> Flask:
     @require_auth
     def puzzle_daily_progress():
         puzzle_date = request.args.get("date") or date.today().isoformat()
-        record = get_or_create_daily_record(puzzle_date)
+        records = get_or_create_daily_records(puzzle_date)
 
-        start_row = PuzzleStart.query.filter_by(user_id=g.current_user.id, puzzle_id=record.puzzle_id).first()
-        started = start_row is not None
+        progress = DailyChallengeProgress.query.filter_by(user_id=g.current_user.id, puzzle_date=puzzle_date).first()
+        stage_times = load_stage_times(progress.stage_times_json if progress else None)
 
-        best_attempt = (
-            DailyAttempt.query.filter(
-                and_(
-                    DailyAttempt.user_id == g.current_user.id,
-                    DailyAttempt.puzzle_date == puzzle_date,
-                    DailyAttempt.solved.is_(True),
-                )
-            )
-            .order_by(DailyAttempt.solve_seconds.asc(), DailyAttempt.submitted_at.asc())
-            .first()
-        )
+        solved_stages = sum(1 for value in stage_times if value is not None)
+        solved = solved_stages == len(stage_times)
+        total_solve_seconds = sum(int(value or 0) for value in stage_times) if solved else None
 
-        solved = best_attempt is not None and best_attempt.solve_seconds is not None
-        solution_cells: list[int] | None = None
-        if solved:
-            solution_cells = sorted(deserialize_solution(record.solution_json))
+        stage_solutions: list[list[int] | None] = []
+        for index, record in enumerate(records):
+            if stage_times[index] is not None:
+                stage_solutions.append(sorted(deserialize_solution(record.solution_json)))
+            else:
+                stage_solutions.append(None)
 
         return {
             "date": puzzle_date,
-            "puzzleId": record.puzzle_id,
-            "started": started,
-            "startedAt": as_aware(start_row.started_at).isoformat() if start_row else None,
+            "challengeId": f"daily:{puzzle_date}:triple",
+            "stagePuzzleIds": [record.puzzle_id for record in records],
+            "started": progress is not None,
+            "startedAt": as_aware(progress.started_at).isoformat() if progress else None,
             "serverNow": now_utc().isoformat(),
             "solved": solved,
-            "bestSolveSeconds": int(best_attempt.solve_seconds) if solved else None,
-            "solutionCells": solution_cells,
+            "solvedStages": solved_stages,
+            "stageSolveSeconds": stage_times,
+            "totalSolveSeconds": total_solve_seconds,
+            "stageSolutions": stage_solutions,
         }
 
-    @app.post("/api/friends/add")
+    @app.post("/api/puzzle/daily/start")
     @require_auth
-    def add_friend():
+    def puzzle_daily_start():
         payload = request.get_json(silent=True) or {}
-        email = str(payload.get("email") or "").strip().lower()
-        if not email:
-            return {"error": "email is required"}, 400
+        puzzle_date = str(payload.get("date") or date.today().isoformat())
+        records = get_or_create_daily_records(puzzle_date)
 
-        friend = User.query.filter_by(email=email).first()
-        if friend is None:
-            return {"error": "user not found"}, 404
-        if friend.id == g.current_user.id:
-            return {"error": "you cannot friend yourself"}, 400
-
-        a, b = friendship_pair(g.current_user.id, friend.id)
-        existing = Friendship.query.filter_by(user_id=a, friend_id=b).first()
-        if existing is None:
-            db.session.add(Friendship(user_id=a, friend_id=b))
+        progress = DailyChallengeProgress.query.filter_by(user_id=g.current_user.id, puzzle_date=puzzle_date).first()
+        if progress is None:
+            progress = DailyChallengeProgress(
+                user_id=g.current_user.id,
+                puzzle_date=puzzle_date,
+                started_at=now_utc(),
+                stage_times_json=dump_stage_times(default_stage_times()),
+            )
+            db.session.add(progress)
             db.session.commit()
+
+        stage_times = load_stage_times(progress.stage_times_json)
+        solved_stages = sum(1 for value in stage_times if value is not None)
+        solved = solved_stages == len(stage_times)
 
         return {
             "ok": True,
-            "friend": {"id": friend.id, "email": friend.email},
-        }
-
-    @app.get("/api/friends/list")
-    @require_auth
-    def friends_list():
-        ids = friend_ids_for_user(g.current_user.id)
-        if not ids:
-            return {"friends": []}
-        users = User.query.filter(User.id.in_(ids)).order_by(User.email.asc()).all()
-        return {
-            "friends": [{"id": user.id, "email": user.email} for user in users]
-        }
-
-    @app.get("/api/friends/daily")
-    @require_auth
-    def friends_daily():
-        puzzle_date = request.args.get("date") or date.today().isoformat()
-
-        ids = set(friend_ids_for_user(g.current_user.id))
-        ids.add(g.current_user.id)
-
-        users = User.query.filter(User.id.in_(ids)).all()
-        email_by_id = {u.id: u.email for u in users}
-
-        attempts = (
-            DailyAttempt.query.filter(
-                and_(DailyAttempt.puzzle_date == puzzle_date, DailyAttempt.user_id.in_(ids), DailyAttempt.solved.is_(True))
-            )
-            .order_by(DailyAttempt.solve_seconds.asc(), DailyAttempt.submitted_at.asc())
-            .all()
-        )
-
-        best: dict[int, int] = {}
-        for attempt in attempts:
-            if attempt.solve_seconds is None:
-                continue
-            if attempt.user_id not in best:
-                best[attempt.user_id] = attempt.solve_seconds
-
-        leaderboard = sorted(
-            (
-                {
-                    "userId": uid,
-                    "email": email_by_id.get(uid, f"user-{uid}"),
-                    "solveSeconds": secs,
-                    "isYou": uid == g.current_user.id,
-                }
-                for uid, secs in best.items()
-            ),
-            key=lambda row: row["solveSeconds"],
-        )
-
-        return {
             "date": puzzle_date,
-            "leaderboard": leaderboard,
+            "challengeId": f"daily:{puzzle_date}:triple",
+            "stagePuzzleIds": [record.puzzle_id for record in records],
+            "startedAt": as_aware(progress.started_at).isoformat(),
+            "serverNow": now_utc().isoformat(),
+            "solved": solved,
+            "solvedStages": solved_stages,
+            "stageSolveSeconds": stage_times,
+            "totalSolveSeconds": sum(int(value or 0) for value in stage_times) if solved else None,
+        }
+
+    @app.post("/api/puzzle/daily/complete-stage")
+    @require_auth
+    def puzzle_daily_complete_stage():
+        payload = request.get_json(silent=True) or {}
+        puzzle_date = str(payload.get("date") or date.today().isoformat())
+        stage_index = int(payload.get("stageIndex") or 0)
+        puzzle_id = str(payload.get("puzzleId") or "").strip()
+        filled_cells = [int(x) for x in payload.get("filledCells", [])]
+        solve_seconds = max(0, int(payload.get("solveSeconds") or 0))
+
+        records = get_or_create_daily_records(puzzle_date)
+        if stage_index < 0 or stage_index >= len(records):
+            return {"error": "invalid stage index"}, 400
+
+        record = records[stage_index]
+        if puzzle_id and puzzle_id != record.puzzle_id:
+            return {"error": "stage puzzle mismatch"}, 400
+
+        result = check_submission(
+            deserialize_payload(record.payload_json),
+            deserialize_solution(record.solution_json),
+            filled_cells,
+        )
+        if not result["correct"]:
+            return {"error": "stage is not solved", "result": result}, 400
+
+        progress = get_or_create_daily_challenge_progress(g.current_user.id, puzzle_date)
+        stage_times = load_stage_times(progress.stage_times_json)
+        existing = stage_times[stage_index]
+        if existing is None or solve_seconds < existing:
+            stage_times[stage_index] = solve_seconds
+        progress.stage_times_json = dump_stage_times(stage_times)
+
+        solved_stages = sum(1 for value in stage_times if value is not None)
+        solved = solved_stages == len(stage_times)
+        total_solve_seconds = sum(int(value or 0) for value in stage_times) if solved else None
+
+        stats_payload = _serialize_stats(None, g.current_user.id)
+        if solved:
+            progress.completed_at = progress.completed_at or now_utc()
+            stats = record_daily_challenge_win(g.current_user.id, puzzle_date, total_solve_seconds or 0)
+            stats_payload = _serialize_stats(stats, g.current_user.id)
+
+        db.session.commit()
+
+        stage_solutions: list[list[int] | None] = []
+        for index, stage_record in enumerate(records):
+            if stage_times[index] is not None:
+                stage_solutions.append(sorted(deserialize_solution(stage_record.solution_json)))
+            else:
+                stage_solutions.append(None)
+
+        return {
+            "ok": True,
+            "date": puzzle_date,
+            "challengeId": f"daily:{puzzle_date}:triple",
+            "stageSolveSeconds": stage_times,
+            "solvedStages": solved_stages,
+            "solved": solved,
+            "totalSolveSeconds": total_solve_seconds,
+            "stageSolutions": stage_solutions,
+            "stats": stats_payload,
         }
 
     return app
 
 
-def _serialize_stats(stats: UserStats | None) -> dict:
+def _serialize_stats(stats: UserStats | None, user_id: int | None = None) -> dict:
+    if user_id is None and stats is not None:
+        user_id = stats.user_id
+
+    recent_rows = []
+    stage_times_by_date: dict[str, list[int | None]] = {}
+    if user_id is not None:
+        recent_rows = (
+            db.session.query(
+                DailyAttempt.puzzle_date.label("puzzle_date"),
+                func.min(DailyAttempt.solve_seconds).label("solve_seconds"),
+                func.max(DailyAttempt.submitted_at).label("last_submitted_at"),
+            )
+            .filter(
+                and_(
+                    DailyAttempt.user_id == user_id,
+                    DailyAttempt.solved.is_(True),
+                    DailyAttempt.solve_seconds.isnot(None),
+                )
+            )
+            .group_by(DailyAttempt.puzzle_date)
+            .order_by(func.max(DailyAttempt.submitted_at).desc())
+            .limit(20)
+            .all()
+        )
+        progress_rows = (
+            DailyChallengeProgress.query.filter_by(user_id=user_id)
+            .order_by(DailyChallengeProgress.puzzle_date.desc())
+            .all()
+        )
+        for row in progress_rows:
+            try:
+                parsed = json.loads(row.stage_times_json or "[]")
+            except json.JSONDecodeError:
+                parsed = []
+            if not isinstance(parsed, list):
+                continue
+            normalized: list[int | None] = []
+            for value in parsed:
+                if value is None:
+                    normalized.append(None)
+                else:
+                    try:
+                        normalized.append(max(0, int(value)))
+                    except (TypeError, ValueError):
+                        normalized.append(None)
+            stage_times_by_date[row.puzzle_date] = normalized
+
+    recent_solve_times = [
+        {
+            "puzzleDate": row.puzzle_date,
+            "solveSeconds": int(row.solve_seconds or 0),
+            "challengeTotalSeconds": int(row.solve_seconds or 0),
+            "stageSolveSeconds": stage_times_by_date.get(row.puzzle_date),
+        }
+        for row in recent_rows
+    ]
+
     if not stats:
         return {
             "gamesPlayed": 0,
@@ -1058,6 +1419,7 @@ def _serialize_stats(stats: UserStats | None) -> dict:
             "winRate": 0,
             "avgSolveSeconds": None,
             "lastPlayedDate": None,
+            "recentSolveTimes": recent_solve_times,
         }
 
     win_rate = int((stats.games_won / stats.games_played) * 100) if stats.games_played else 0
@@ -1070,6 +1432,7 @@ def _serialize_stats(stats: UserStats | None) -> dict:
         "winRate": win_rate,
         "avgSolveSeconds": avg,
         "lastPlayedDate": stats.last_played_date,
+        "recentSolveTimes": recent_solve_times,
     }
 
 

@@ -1,39 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import AppNav from "./components/AppNav";
 import {
-  addFriend,
   checkPuzzle,
-  createPasswordForEmail,
   createManualPuzzle,
-  fetchDailyProgress,
-  fetchDailyLeaderboard,
-  fetchFriends,
-  fetchMe,
   fetchPuzzleByCode,
   fetchTodayPuzzle,
-  generatePuzzle,
-  login,
-  logout,
-  oauthStartUrl,
-  startEmailAuth,
-  startPuzzle,
-  submitSolved,
 } from "./lib/api";
-import type { DailyLeaderboardRow, Friend, PuzzlePayload, Stats, ValidationIssue } from "./lib/types";
+import type { DailyChallengePayload, PuzzlePayload, Stats, ValidationIssue } from "./lib/types";
 import { TAB_PATHS, type NavTab } from "./lib/view";
-import AccountPage from "./pages/AccountPage";
 import CreatePage from "./pages/CreatePage";
 import DailyPage from "./pages/DailyPage";
-import FriendsPage from "./pages/FriendsPage";
 import HomePage from "./pages/HomePage";
 import LoadPage from "./pages/LoadPage";
-import OAuthCallbackPage from "./pages/OAuthCallbackPage";
 
-const today = new Date().toISOString().slice(0, 10);
+function todayLocalIso(): string {
+  const value = new Date();
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
-type CreateMode = "random" | "sandbox";
+const today = todayLocalIso();
 type SandboxTool = "block" | "shaded" | "erase" | "arrow";
 
 type SandboxSnapshot = {
@@ -47,7 +37,28 @@ type Toast = {
   message: string;
 };
 
-type AccountStep = "entry" | "password" | "create_password" | "oauth_only" | "oauth_or_password";
+type HoveredGraphPoint = {
+  x: number;
+  y: number;
+  puzzleDate: string;
+  solveSeconds: number;
+  challengeTotalSeconds?: number;
+  stageSolveSeconds?: Array<number | null> | null;
+};
+
+type LocalDailyProgress = {
+  challengeId: string;
+  startedAtMs: number | null;
+  stageSolveSeconds: Array<number | null>;
+  stageSolutions: Array<number[] | null>;
+};
+
+type LocalDailyHistoryEntry = {
+  date: string;
+  challengeId: string;
+  stageSolveSeconds: Array<number | null>;
+  totalSolveSeconds: number;
+};
 
 const ISSUE_MESSAGE_BY_CODE: Record<string, string> = {
   missing_given_square: "Some required clue squares are missing.",
@@ -64,24 +75,13 @@ function tabFromPath(pathname: string): NavTab | null {
   if (!first) {
     return null;
   }
-  if (first === "create" || first === "load" || first === "friends" || first === "account") {
+  if (first === "create" || first === "load") {
     return first;
   }
   if (first === "daily") {
     return "daily";
   }
   return "daily";
-}
-
-function parseIsoMs(value: string | undefined): number | null {
-  if (!value) {
-    return null;
-  }
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) {
-    return null;
-  }
-  return ms;
 }
 
 function initialFilled(puzzle: PuzzlePayload | null): Set<number> {
@@ -114,30 +114,279 @@ function simplifyIssues(issues: ValidationIssue[]): ValidationIssue[] {
   ];
 }
 
+function formatSeconds(total: number): string {
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function formatChartDateLabel(value: string): string {
+  return value.slice(5);
+}
+
+function formatLongDate(value: string): string {
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function setsEqual(a: Set<number>, b: Set<number>): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const value of a) {
+    if (!b.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function arrowPathsEqual(a: number[][], b: number[][]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].length !== b[i].length) {
+      return false;
+    }
+    for (let j = 0; j < a[i].length; j += 1) {
+      if (a[i][j] !== b[i][j]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function parseGridDimension(value: string, fallback = 8): number {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed)) {
+    return Math.max(4, fallback);
+  }
+  return Math.max(4, parsed);
+}
+
+function normalizeRecentSolveTimes(values: Stats["recentSolveTimes"] | undefined): Array<{
+  puzzleDate: string;
+  solveSeconds: number;
+  challengeTotalSeconds?: number;
+  stageSolveSeconds?: Array<number | null> | null;
+}> {
+  if (!values?.length) {
+    return [];
+  }
+  const bestByDate = new Map<string, {
+    solveSeconds: number;
+    challengeTotalSeconds?: number;
+    stageSolveSeconds?: Array<number | null> | null;
+  }>();
+  for (const row of values) {
+    const previous = bestByDate.get(row.puzzleDate);
+    if (previous === undefined || row.solveSeconds < previous.solveSeconds) {
+      bestByDate.set(row.puzzleDate, {
+        solveSeconds: row.solveSeconds,
+        challengeTotalSeconds: row.challengeTotalSeconds,
+        stageSolveSeconds: row.stageSolveSeconds,
+      });
+    }
+  }
+  return Array.from(bestByDate.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-20)
+    .map(([puzzleDate, value]) => ({
+      puzzleDate,
+      solveSeconds: value.solveSeconds,
+      challengeTotalSeconds: value.challengeTotalSeconds,
+      stageSolveSeconds: value.stageSolveSeconds,
+    }));
+}
+
+function buildSolveGraph(recentSolveTimes: Array<{
+  puzzleDate: string;
+  solveSeconds: number;
+  challengeTotalSeconds?: number;
+  stageSolveSeconds?: Array<number | null> | null;
+}>) {
+  if (!recentSolveTimes.length) {
+    return null;
+  } 
+
+  const width = 640;
+  const height = 260;
+  const paddingLeft = 50;
+  const paddingRight = 14;
+  const paddingTop = 14;
+  const paddingBottom = 42;
+  const plotWidth = width - paddingLeft - paddingRight;
+  const plotHeight = height - paddingTop - paddingBottom;
+
+  const maxSeconds = Math.max(...recentSolveTimes.map((row) => row.solveSeconds));
+  const yMax = Math.max(60, Math.ceil((maxSeconds * 1.1) / 10) * 10);
+  const yTickCount = 4;
+  const yTicks = Array.from({ length: yTickCount + 1 }, (_, index) => {
+    const value = Math.round((yMax * (yTickCount - index)) / yTickCount);
+    const y = paddingTop + (plotHeight * index) / yTickCount;
+    return { value, y };
+  });
+
+  const points = recentSolveTimes.map((row, index) => {
+    const x = recentSolveTimes.length === 1
+      ? paddingLeft + plotWidth / 2
+      : paddingLeft + (plotWidth * index) / (recentSolveTimes.length - 1);
+    const y = paddingTop + plotHeight - (row.solveSeconds / yMax) * plotHeight;
+    return {
+      ...row,
+      x,
+      y,
+    };
+  });
+
+  const linePath = points
+    .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+    .join(" ");
+
+  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
+
+  return {
+    width,
+    height,
+    paddingLeft,
+    paddingTop,
+    plotWidth,
+    plotHeight,
+    yTicks,
+    points,
+    linePath,
+    labelEvery,
+  };
+}
+
+const STATS_STORAGE_KEY = "evolvle_local_stats_v1";
+const DAILY_PROGRESS_PREFIX = "evolvle_daily_progress_v1_";
+const DAILY_HISTORY_KEY = "evolvle_daily_history_v1";
+const RULES_SEEN_KEY = "evolvle_rules_seen_v1";
+
+function dailyProgressKey(date: string): string {
+  return `${DAILY_PROGRESS_PREFIX}${date}`;
+}
+
+function readJson<T>(key: string): T | null {
+  const raw = localStorage.getItem(key);
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function deriveStatsFromHistory(entries: LocalDailyHistoryEntry[]): Stats {
+  const uniqueByDate = new Map<string, LocalDailyHistoryEntry>();
+  for (const entry of entries) {
+    uniqueByDate.set(entry.date, entry);
+  }
+  const solved = Array.from(uniqueByDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const gamesPlayed = solved.length;
+  const gamesWon = solved.length;
+  const winRate = gamesPlayed ? 100 : 0;
+  const avgSolveSeconds = gamesWon
+    ? Math.round(solved.reduce((sum, row) => sum + row.totalSolveSeconds, 0) / gamesWon)
+    : null;
+  const lastPlayedDate = solved.length ? solved[solved.length - 1].date : null;
+
+  let currentStreak = 0;
+  let maxStreak = 0;
+  let previousMs: number | null = null;
+  for (const entry of solved) {
+    const currentMs = Date.parse(`${entry.date}T00:00:00`);
+    if (!Number.isFinite(currentMs)) {
+      continue;
+    }
+    if (previousMs !== null && currentMs - previousMs === 24 * 60 * 60 * 1000) {
+      currentStreak += 1;
+    } else {
+      currentStreak = 1;
+    }
+    if (currentStreak > maxStreak) {
+      maxStreak = currentStreak;
+    }
+    previousMs = currentMs;
+  }
+
+  const recentSolveTimes = solved.slice(-20).map((entry) => ({
+    puzzleDate: entry.date,
+    solveSeconds: entry.totalSolveSeconds,
+    challengeTotalSeconds: entry.totalSolveSeconds,
+    stageSolveSeconds: entry.stageSolveSeconds,
+  }));
+
+  return {
+    gamesPlayed,
+    gamesWon,
+    currentStreak,
+    maxStreak,
+    winRate,
+    avgSolveSeconds,
+    lastPlayedDate,
+    recentSolveTimes,
+  };
+}
+
+function loadLocalStats(): Stats {
+  const stored = readJson<Stats>(STATS_STORAGE_KEY);
+  if (stored) {
+    return stored;
+  }
+  return deriveStatsFromHistory(readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? []);
+}
+
+function saveLocalStats(stats: Stats): void {
+  writeJson(STATS_STORAGE_KEY, stats);
+}
+
 export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
-  const [busyMessage, setBusyMessage] = useState("Loading daily puzzle...");
+  const [busyMessage, setBusyMessage] = useState("Preparing daily challenge...");
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastQueue, setToastQueue] = useState<Toast[]>([]);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
 
-  const [dailyPuzzle, setDailyPuzzle] = useState<PuzzlePayload | null>(null);
-  const [dailyFilled, setDailyFilled] = useState<Set<number>>(new Set());
-  const [dailyResult, setDailyResult] = useState<string>("");
-  const [dailyIssues, setDailyIssues] = useState<ValidationIssue[]>([]);
-  const [timerStartedAtMs, setTimerStartedAtMs] = useState<number | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [dailyChallenge, setDailyChallenge] = useState<DailyChallengePayload | null>(null);
+  const [dailyFilledByStage, setDailyFilledByStage] = useState<Set<number>[]>([]);
+  const [dailyResultByStage, setDailyResultByStage] = useState<string[]>([]);
+  const [dailyIssuesByStage, setDailyIssuesByStage] = useState<ValidationIssue[][]>([]);
+  const [dailyStageSolveSeconds, setDailyStageSolveSeconds] = useState<Array<number | null>>([]);
+  const [dailyActiveStageIndex, setDailyActiveStageIndex] = useState(0);
+  const [dailyChallengeStartedAtMs, setDailyChallengeStartedAtMs] = useState<number | null>(null);
+  const [dailyActiveStageStartedAtMs, setDailyActiveStageStartedAtMs] = useState<number | null>(null);
+  const [dailyStageElapsedBaseSeconds, setDailyStageElapsedBaseSeconds] = useState<number[]>([]);
+  const [dailyTransitionDirection, setDailyTransitionDirection] = useState<"left" | "right" | null>(null);
   const [dailySolvedSeconds, setDailySolvedSeconds] = useState<number | null>(null);
+  const [dailyChallengeStarted, setDailyChallengeStarted] = useState(false);
+  const [dailyClockTick, setDailyClockTick] = useState(0);
   const [dailyStatusLoading, setDailyStatusLoading] = useState(false);
   const [winModalOpen, setWinModalOpen] = useState(false);
   const [lastSolveSeconds, setLastSolveSeconds] = useState<number | null>(null);
-
-  const [createPuzzle, setCreatePuzzle] = useState<PuzzlePayload | null>(null);
-  const [createFilled, setCreateFilled] = useState<Set<number>>(new Set());
-  const [createResult, setCreateResult] = useState<string>("");
-  const [createIssues, setCreateIssues] = useState<ValidationIssue[]>([]);
 
   const [loadPuzzle, setLoadPuzzle] = useState<PuzzlePayload | null>(null);
   const [loadFilled, setLoadFilled] = useState<Set<number>>(new Set());
@@ -147,26 +396,10 @@ export default function App() {
   const [shareCode, setShareCode] = useState("");
   const [latestCreateCode, setLatestCreateCode] = useState("");
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [accountStep, setAccountStep] = useState<AccountStep>("entry");
-  const [accountMessage, setAccountMessage] = useState("");
-  const [accountBusy, setAccountBusy] = useState(false);
-  const [accountProviders, setAccountProviders] = useState<Array<"google">>([]);
-  const [meLoading, setMeLoading] = useState(true);
-  const [me, setMe] = useState<{ email: string } | null>(null);
-  const [stats, setStats] = useState<Stats | null>(null);
+  const [stats, setStats] = useState<Stats>(() => loadLocalStats());
+  const [shareResultBusy, setShareResultBusy] = useState(false);
 
-  const [friendEmail, setFriendEmail] = useState("");
-  const [friends, setFriends] = useState<Friend[]>([]);
-  const [leaderboard, setLeaderboard] = useState<DailyLeaderboardRow[]>([]);
-
-  const [createMode, setCreateMode] = useState<CreateMode>("random");
-  const [createSize, setCreateSize] = useState("8");
-  const [createRows, setCreateRows] = useState("8");
-  const [createCols, setCreateCols] = useState("8");
-  const [createMinArrows, setCreateMinArrows] = useState("2");
-  const [createUseSize, setCreateUseSize] = useState(true);
+  const [hoveredPoint, setHoveredPoint] = useState<HoveredGraphPoint | null>(null);
 
   const [sandboxRows, setSandboxRows] = useState("8");
   const [sandboxCols, setSandboxCols] = useState("8");
@@ -198,10 +431,27 @@ export default function App() {
   }, [sandboxHistoryIndex]);
 
   const activeTab = tabFromPath(location.pathname);
-  const dailyHasStarted = timerStartedAtMs !== null;
+  const dailyPuzzle = dailyChallenge?.stages[dailyActiveStageIndex] ?? null;
+  const dailyFilled = dailyFilledByStage[dailyActiveStageIndex] ?? new Set<number>();
+  const dailyResult = dailyResultByStage[dailyActiveStageIndex] ?? "";
+  const dailyIssues = dailyIssuesByStage[dailyActiveStageIndex] ?? [];
+  const dailyHasStarted = dailyChallengeStarted;
   const dailyIsSolved = dailySolvedSeconds !== null;
   const canSandboxUndo = sandboxHistoryIndex > 0;
   const canSandboxRedo = sandboxHistoryIndex < sandboxHistory.length - 1;
+  const activeDailyDate = dailyChallenge?.date ?? today;
+  const recentSolveTimes = useMemo(() => normalizeRecentSolveTimes(stats.recentSolveTimes), [stats.recentSolveTimes]);
+  const solveGraph = useMemo(() => buildSolveGraph(recentSolveTimes), [recentSolveTimes]);
+
+  const nowForDaily = Date.now() + dailyClockTick * 0;
+  const activeStageRunningSeconds =
+    dailyHasStarted && !dailyIsSolved && dailyActiveStageStartedAtMs !== null
+      ? Math.max(0, Math.floor((nowForDaily - dailyActiveStageStartedAtMs) / 1000))
+      : 0;
+  const totalElapsedSeconds =
+    dailyHasStarted && !dailyIsSolved && dailyChallengeStartedAtMs !== null
+      ? Math.max(0, Math.floor((nowForDaily - dailyChallengeStartedAtMs) / 1000))
+      : dailyStageElapsedBaseSeconds.reduce((sum, value) => sum + value, 0) + activeStageRunningSeconds;
 
   function showError(message: string) {
     setToastQueue((prev) => [...prev, { kind: "error", message }]);
@@ -228,34 +478,45 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
+    if (!statsModalOpen) {
+      setHoveredPoint(null);
+    }
+  }, [statsModalOpen]);
+
+  useEffect(() => {
+    if (location.pathname !== "/daily" || !dailyChallenge?.stages.length) {
+      return;
+    }
+    if (localStorage.getItem(RULES_SEEN_KEY) === "1") {
+      return;
+    }
+    setRulesModalOpen(true);
+  }, [location.pathname, dailyChallenge?.challengeId]);
+
+  useEffect(() => {
     void loadDaily();
-    void hydrateMe();
   }, []);
 
   useEffect(() => {
-    if (!dailyPuzzle || dailyPuzzle.source !== "daily") {
-      return;
-    }
-    if (!me) {
-      setDailyStatusLoading(false);
+    if (!dailyChallenge?.stages.length) {
       return;
     }
     void hydrateDailyProgress();
-  }, [dailyPuzzle?.puzzleId, dailyPuzzle?.source, me?.email]);
+  }, [dailyChallenge?.challengeId]);
 
   useEffect(() => {
-    if (timerStartedAtMs === null) {
+    if (!dailyHasStarted || dailyIsSolved || dailyActiveStageStartedAtMs === null) {
       return;
     }
     const timer = setInterval(() => {
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - timerStartedAtMs) / 1000)));
+      setDailyClockTick((value) => value + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [timerStartedAtMs]);
+  }, [dailyActiveStageStartedAtMs, dailyHasStarted, dailyIsSolved]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(location.pathname === "/create" && createMode === "sandbox")) {
+      if (location.pathname !== "/create") {
         return;
       }
 
@@ -307,7 +568,40 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [location.pathname, createMode, sandboxHistoryIndex, sandboxHistory]);
+  }, [location.pathname, sandboxHistoryIndex, sandboxHistory]);
+
+  useEffect(() => {
+    const rows = parseGridDimension(sandboxRows || "8");
+    const cols = parseGridDimension(sandboxCols || "8");
+    const maxIdx = rows * cols;
+
+    const currentBlocks = sandboxRef.current.blocks;
+    const currentShaded = sandboxRef.current.shaded;
+    const currentArrows = sandboxRef.current.arrows;
+
+    const nextBlocks = new Set([...currentBlocks].filter((index) => index < maxIdx));
+    const nextShaded = new Set([...currentShaded].filter((index) => index < maxIdx));
+    const nextArrows = currentArrows.map((path) => path.filter((index) => index < maxIdx)).filter((path) => path.length >= 2);
+
+    const blocksChanged = !setsEqual(currentBlocks, nextBlocks);
+    const shadedChanged = !setsEqual(currentShaded, nextShaded);
+    const arrowsChanged = !arrowPathsEqual(currentArrows, nextArrows);
+
+    if (!blocksChanged && !shadedChanged && !arrowsChanged) {
+      return;
+    }
+
+    if (blocksChanged) {
+      setSandboxBlocks(nextBlocks);
+    }
+    if (shadedChanged) {
+      setSandboxShaded(nextShaded);
+    }
+    if (arrowsChanged) {
+      setSandboxArrows(nextArrows);
+    }
+    commitSandboxSnapshot();
+  }, [sandboxRows, sandboxCols]);
 
   function goToTab(tab: NavTab) {
     navigate(TAB_PATHS[tab]);
@@ -317,40 +611,29 @@ export default function App() {
     navigate("/");
   }
 
-  function resetAccountFlow(nextEmail?: string) {
-    setEmail(nextEmail ?? "");
-    setPassword("");
-    setAccountStep("entry");
-    setAccountMessage("");
-    setAccountProviders([]);
-  }
-
   const landingDateLabel = new Intl.DateTimeFormat(undefined, {
     month: "long",
     day: "numeric",
     year: "numeric",
   }).format(new Date(`${today}T00:00:00`));
 
-  const landingFooter = "Evolvle · Daily Evolmino · Built for focused puzzle play";
-
-  function resetDaily(next: PuzzlePayload) {
-    setDailyPuzzle(next);
-    setDailyFilled(initialFilled(next));
-    setDailyIssues([]);
-    setDailyResult("");
-    setTimerStartedAtMs(null);
-    setElapsedSeconds(0);
+  function resetDaily(next: DailyChallengePayload) {
+    const initialFilledByStage = next.stages.map((stage) => initialFilled(stage));
+    setDailyChallenge(next);
+    setDailyFilledByStage(initialFilledByStage);
+    setDailyIssuesByStage(next.stages.map(() => []));
+    setDailyResultByStage(next.stages.map(() => ""));
+    setDailyStageSolveSeconds(next.stages.map(() => null));
+    setDailyStageElapsedBaseSeconds(next.stages.map(() => 0));
+    setDailyActiveStageIndex(0);
+    setDailyChallengeStartedAtMs(null);
+    setDailyActiveStageStartedAtMs(null);
+    setDailyChallengeStarted(false);
+    setDailyTransitionDirection(null);
     setDailySolvedSeconds(null);
-    setDailyStatusLoading(!!me);
+    setDailyStatusLoading(false);
     setWinModalOpen(false);
     setLastSolveSeconds(null);
-  }
-
-  function resetCreate(next: PuzzlePayload) {
-    setCreatePuzzle(next);
-    setCreateFilled(initialFilled(next));
-    setCreateIssues([]);
-    setCreateResult("");
   }
 
   function resetLoad(next: PuzzlePayload) {
@@ -429,34 +712,49 @@ export default function App() {
   }
 
   async function hydrateDailyProgress() {
-    if (!dailyPuzzle) {
+    if (!dailyChallenge) {
       return;
     }
     setDailyStatusLoading(true);
     try {
-      const progress = await fetchDailyProgress(today);
-      const startedAt = parseIsoMs(progress.startedAt ?? undefined);
-      if (progress.started && startedAt !== null) {
-        const serverNow = parseIsoMs(progress.serverNow);
-        const clientNow = Date.now();
-        const correctedStart = serverNow === null ? startedAt : startedAt + (clientNow - serverNow);
-        setTimerStartedAtMs(correctedStart);
-        setElapsedSeconds(Math.max(0, Math.floor((clientNow - correctedStart) / 1000)));
-      } else {
-        setTimerStartedAtMs(null);
-        setElapsedSeconds(0);
+      const stageCount = dailyChallenge.stages.length;
+      const progress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
+      const hasMatchingProgress = progress?.challengeId === dailyChallenge.challengeId;
+      const stageTimes = (hasMatchingProgress ? progress.stageSolveSeconds : []).slice(0, stageCount);
+      while (stageTimes.length < stageCount) {
+        stageTimes.push(null);
       }
 
-      if (progress.solved && progress.bestSolveSeconds !== null) {
-        setDailySolvedSeconds(progress.bestSolveSeconds);
-        setElapsedSeconds(progress.bestSolveSeconds);
-        setTimerStartedAtMs(null);
-        if (progress.solutionCells?.length) {
-          setDailyFilled(new Set(progress.solutionCells));
-        }
+      setDailyStageSolveSeconds(stageTimes);
+      setDailyStageElapsedBaseSeconds(stageTimes.map((value) => value ?? 0));
+      setDailyIssuesByStage(dailyChallenge.stages.map(() => []));
+      setDailyResultByStage(dailyChallenge.stages.map(() => ""));
+      setDailyFilledByStage(
+        dailyChallenge.stages.map((stage, index) => {
+          const solvedCells = hasMatchingProgress ? progress?.stageSolutions[index] : null;
+          if (solvedCells?.length) {
+            return new Set(solvedCells);
+          }
+          return initialFilled(stage);
+        })
+      );
+
+      const firstUnsolved = stageTimes.findIndex((value) => value === null);
+      setDailyActiveStageIndex(firstUnsolved === -1 ? stageCount - 1 : firstUnsolved);
+
+      const correctedStart = hasMatchingProgress ? (progress?.startedAtMs ?? null) : null;
+      setDailyChallengeStartedAtMs(correctedStart);
+
+      const solved = stageTimes.every((value) => value !== null);
+      if (correctedStart !== null && !solved && firstUnsolved !== -1) {
+        setDailyActiveStageStartedAtMs(correctedStart);
+        setDailyChallengeStarted(true);
       } else {
-        setDailySolvedSeconds(null);
+        setDailyActiveStageStartedAtMs(null);
+        setDailyChallengeStarted(correctedStart !== null || solved);
       }
+
+      setDailySolvedSeconds(solved ? stageTimes.reduce((sum, value) => sum + (value ?? 0), 0) : null);
     } catch (err) {
       showError((err as Error).message);
     } finally {
@@ -466,7 +764,7 @@ export default function App() {
 
   async function loadDaily() {
     setLoading(true);
-    setBusyMessage("Loading daily Evolvle puzzle...");
+    setBusyMessage("Preparing daily challenge...");
     try {
       const next = await fetchTodayPuzzle(today);
       resetDaily(next);
@@ -495,33 +793,9 @@ export default function App() {
     }
   }
 
-  async function createRandomPuzzle() {
-    setLoading(true);
-    setBusyMessage("Generating random puzzle...");
-    try {
-      const minArrows = Math.max(1, parseInt(createMinArrows || "2", 10));
-      const next = createUseSize
-        ? await generatePuzzle({ size: Math.max(4, parseInt(createSize || "8", 10)), minArrows })
-        : await generatePuzzle({
-            rows: Math.max(4, parseInt(createRows || "8", 10)),
-            cols: Math.max(4, parseInt(createCols || "8", 10)),
-            minArrows,
-          });
-      resetCreate(next);
-      syncSandboxFromPuzzle(next);
-      setCreateMode("sandbox");
-      setLatestCreateCode(next.puzzleId);
-      showSuccess(`Created puzzle code: ${next.puzzleId}`);
-    } catch (err) {
-      showError((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function createSandboxPuzzle() {
-    const rows = Math.max(4, parseInt(sandboxRows || "8", 10));
-    const cols = Math.max(4, parseInt(sandboxCols || "8", 10));
+    const rows = parseGridDimension(sandboxRows || "8");
+    const cols = parseGridDimension(sandboxCols || "8");
 
     setLoading(true);
     setBusyMessage("Saving sandbox puzzle...");
@@ -531,11 +805,9 @@ export default function App() {
         cols,
         givenSquares: Array.from(sandboxBlocks),
         givenShaded: Array.from(sandboxShaded),
-        solutionCells: Array.from(sandboxBlocks),
         arrowPaths: sandboxArrows,
       });
       setLatestCreateCode(next.puzzleId);
-      resetCreate(next);
       showSuccess(`Sandbox puzzle created: ${next.puzzleId}`);
     } catch (err) {
       showError((err as Error).message);
@@ -544,49 +816,96 @@ export default function App() {
     }
   }
 
-  async function hydrateMe() {
-    try {
-      const response = await fetchMe();
-      setMe({ email: response.user.email });
-      setStats(response.stats);
-      const [nextFriends, nextLeaderboard] = await Promise.all([fetchFriends(), fetchDailyLeaderboard(today)]);
-      setFriends(nextFriends);
-      setLeaderboard(nextLeaderboard);
-    } catch {
-      setMe(null);
-      setStats(null);
-      setFriends([]);
-      setLeaderboard([]);
-    } finally {
-      setMeLoading(false);
-    }
-  }
-
   async function onStartDailyTimer() {
-    if (!dailyPuzzle) {
+    if (!dailyChallenge || !dailyPuzzle) {
       return;
     }
-    if (dailyStatusLoading || dailyIsSolved) {
+    if (dailyStatusLoading || dailyIsSolved || dailyHasStarted) {
       return;
-    }
-    if (dailyPuzzle.source === "daily" && timerStartedAtMs !== null) {
-      return;
-    }
-
-    if (me) {
-      try {
-        const started = await startPuzzle(dailyPuzzle.puzzleId);
-        const startedAt = parseIsoMs(started.startedAt) ?? Date.now();
-        setTimerStartedAtMs(startedAt);
-        setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-        return;
-      } catch {
-      }
     }
 
     const now = Date.now();
-    setTimerStartedAtMs(now);
-    setElapsedSeconds(0);
+    setDailyChallengeStarted(true);
+    setDailyChallengeStartedAtMs(now);
+    setDailyActiveStageStartedAtMs(now);
+    writeJson(dailyProgressKey(activeDailyDate), {
+      challengeId: dailyChallenge.challengeId,
+      startedAtMs: now,
+      stageSolveSeconds: dailyStageSolveSeconds,
+      stageSolutions: dailyChallenge.stages.map(() => null),
+    } satisfies LocalDailyProgress);
+  }
+
+  function setActiveDailyFilled(next: Set<number>) {
+    setDailyFilledByStage((prev) => {
+      const current = prev[dailyActiveStageIndex] ?? new Set<number>();
+      if (setsEqual(current, next)) {
+        return prev;
+      }
+      return prev.map((value, index) => (index === dailyActiveStageIndex ? next : value));
+    });
+    setActiveDailyIssues([]);
+    setActiveDailyResult("");
+  }
+
+  function setLoadFilledWithFeedbackClear(next: Set<number>) {
+    setLoadFilled((prev) => (setsEqual(prev, next) ? prev : next));
+    setLoadIssues([]);
+    setLoadResult("");
+  }
+
+  function setActiveDailyIssues(next: ValidationIssue[]) {
+    setDailyIssuesByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? next : value)));
+  }
+
+  function setActiveDailyResult(next: string) {
+    setDailyResultByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? next : value)));
+  }
+
+  function stageSolveSecondsAt(index: number): number {
+    const solved = dailyStageSolveSeconds[index];
+    if (solved !== null) {
+      return solved;
+    }
+    if (index === dailyActiveStageIndex && dailyActiveStageStartedAtMs !== null) {
+      return (dailyStageElapsedBaseSeconds[index] ?? 0) + Math.max(0, Math.floor((Date.now() - dailyActiveStageStartedAtMs) / 1000));
+    }
+    return dailyStageElapsedBaseSeconds[index] ?? 0;
+  }
+
+  function transitionToStage(nextIndex: number, direction: "left" | "right") {
+    if (!dailyChallenge || nextIndex < 0 || nextIndex >= dailyChallenge.stages.length || nextIndex === dailyActiveStageIndex) {
+      return;
+    }
+
+    const now = Date.now();
+    if (dailyActiveStageStartedAtMs !== null) {
+      const elapsedForCurrent = (dailyStageElapsedBaseSeconds[dailyActiveStageIndex] ?? 0)
+        + Math.max(0, Math.floor((now - dailyActiveStageStartedAtMs) / 1000));
+      setDailyStageElapsedBaseSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? elapsedForCurrent : value)));
+    }
+
+    setDailyTransitionDirection(direction);
+    setDailyActiveStageIndex(nextIndex);
+
+    const nextSolved = dailyStageSolveSeconds[nextIndex] !== null;
+    if (dailyChallengeStarted && !dailyIsSolved && !nextSolved) {
+      setDailyActiveStageStartedAtMs(now);
+    } else {
+      setDailyActiveStageStartedAtMs(null);
+    }
+
+    setTimeout(() => setDailyTransitionDirection(null), 240);
+  }
+
+  function goToNextDailyStageAuto(stageTimes: Array<number | null>) {
+    if (!dailyChallenge) {
+      return;
+    }
+    const nextIndex = stageTimes.findIndex((value, index) => value === null && index > dailyActiveStageIndex);
+    if (nextIndex !== -1) {
+      transitionToStage(nextIndex, "left");
+    }
   }
 
   async function checkSession(
@@ -620,137 +939,67 @@ export default function App() {
   }
 
   async function onCheckDaily() {
-    await checkSession(dailyPuzzle, dailyFilled, setDailyIssues, setDailyResult, async () => {
-      const solveSeconds = timerStartedAtMs === null ? 0 : Math.max(0, Math.floor((Date.now() - timerStartedAtMs) / 1000));
-      setLastSolveSeconds(solveSeconds);
-      setDailySolvedSeconds(solveSeconds);
-      setWinModalOpen(true);
-      if (me && dailyPuzzle && dailyPuzzle.source === "daily") {
-        const updated = await submitSolved({
-          puzzleId: dailyPuzzle.puzzleId,
-          date: dailyPuzzle.date,
-          filledCells: Array.from(dailyFilled),
-          solveSeconds,
-        });
-        setStats(updated);
-        setLeaderboard(await fetchDailyLeaderboard(today));
+    await checkSession(dailyPuzzle, dailyFilled, setActiveDailyIssues, setActiveDailyResult, async () => {
+      if (!dailyPuzzle || !dailyChallenge) {
+        return;
+      }
+
+      const solveSeconds = stageSolveSecondsAt(dailyActiveStageIndex);
+      setActiveDailyResult("");
+      setDailyActiveStageStartedAtMs(null);
+      setDailyStageSolveSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value)));
+      setDailyStageElapsedBaseSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value)));
+      const solvedSet = new Set(dailyFilled);
+      setDailyFilledByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solvedSet : value)));
+
+      const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value));
+      const solvedAll = nextStageTimes.every((value) => value !== null);
+      const finalTotal = solvedAll ? nextStageTimes.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
+
+      const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
+      const nextStageSolutions = dailyChallenge.stages.map((_, index) => {
+        if (index === dailyActiveStageIndex) {
+          return Array.from(solvedSet);
+        }
+        return existingProgress?.stageSolutions[index] ?? null;
+      });
+      writeJson(dailyProgressKey(activeDailyDate), {
+        challengeId: dailyChallenge.challengeId,
+        startedAtMs: dailyChallengeStartedAtMs,
+        stageSolveSeconds: nextStageTimes,
+        stageSolutions: nextStageSolutions,
+      } satisfies LocalDailyProgress);
+
+      if (solvedAll && finalTotal !== null) {
+        const history = readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? [];
+        const filtered = history.filter((entry) => entry.date !== activeDailyDate);
+        const nextHistory = [
+          ...filtered,
+          {
+            date: activeDailyDate,
+            challengeId: dailyChallenge.challengeId,
+            stageSolveSeconds: nextStageTimes,
+            totalSolveSeconds: finalTotal,
+          },
+        ].sort((a, b) => a.date.localeCompare(b.date));
+        writeJson(DAILY_HISTORY_KEY, nextHistory);
+        const nextStats = deriveStatsFromHistory(nextHistory);
+        saveLocalStats(nextStats);
+        setStats(nextStats);
+      }
+
+      if (solvedAll && finalTotal !== null) {
+        setLastSolveSeconds(finalTotal);
+        setDailySolvedSeconds(finalTotal);
+        setWinModalOpen(true);
+      } else {
+        goToNextDailyStageAuto(nextStageTimes);
       }
     });
   }
 
-  async function onCheckCreate() {
-    await checkSession(createPuzzle, createFilled, setCreateIssues, setCreateResult);
-  }
-
   async function onCheckLoad() {
     await checkSession(loadPuzzle, loadFilled, setLoadIssues, setLoadResult);
-  }
-
-  async function onLogin() {
-    try {
-      const res = await login(email, password);
-      showSuccess(res.message ?? "Login successful.");
-      resetAccountFlow();
-      await hydrateMe();
-      navigate("/");
-    } catch (err) {
-      showError((err as Error).message);
-    }
-  }
-
-  async function onStartEmail() {
-    const emailValue = email.trim().toLowerCase();
-    if (!emailValue) {
-      return;
-    }
-    setAccountBusy(true);
-    try {
-      const res = await startEmailAuth(emailValue);
-      setEmail(res.email);
-      setPassword("");
-      setAccountMessage(res.message);
-      setAccountProviders(res.providers);
-      if (res.mode === "new") {
-        setAccountStep("create_password");
-      } else if (res.mode === "password") {
-        setAccountStep("password");
-      } else if (res.mode === "oauth_only") {
-        setAccountStep("oauth_only");
-      } else {
-        setAccountStep("oauth_or_password");
-      }
-    } catch (err) {
-      showError((err as Error).message);
-    } finally {
-      setAccountBusy(false);
-    }
-  }
-
-  async function onCreatePassword() {
-    const emailValue = email.trim().toLowerCase();
-    if (!emailValue) {
-      return;
-    }
-    setAccountBusy(true);
-    try {
-      const res = await createPasswordForEmail(emailValue, password);
-      showSuccess(res.message ?? "Signed in.");
-      resetAccountFlow();
-      await hydrateMe();
-      navigate("/");
-    } catch (err) {
-      showError((err as Error).message);
-    } finally {
-      setAccountBusy(false);
-    }
-  }
-
-  function onOAuthLogin(provider: "google") {
-    const emailValue = email.trim().toLowerCase();
-    if (!emailValue) {
-      showError("Enter your email first.");
-      return;
-    }
-    const url = oauthStartUrl(provider, emailValue);
-    window.location.assign(url);
-  }
-
-  async function onOAuthCallbackSuccess(message?: string) {
-    await hydrateMe();
-    resetAccountFlow();
-    showSuccess(message ?? "Signed in.");
-    navigate("/");
-  }
-
-  function onOAuthCallbackError(message: string) {
-    showError(message);
-    navigate("/account");
-  }
-
-  async function onLogout() {
-    await logout();
-    setMe(null);
-    setStats(null);
-    setFriends([]);
-    setLeaderboard([]);
-    resetAccountFlow();
-    showSuccess("Logged out.");
-  }
-
-  async function onAddFriend() {
-    const value = friendEmail.trim();
-    if (!value) {
-      return;
-    }
-    try {
-      await addFriend(value);
-      setFriendEmail("");
-      setFriends(await fetchFriends());
-      setLeaderboard(await fetchDailyLeaderboard(today));
-      showSuccess("Friend added.");
-    } catch (err) {
-      showError((err as Error).message);
-    }
   }
 
   async function copyCreateCodeToClipboard() {
@@ -758,76 +1007,156 @@ export default function App() {
       return;
     }
     try {
-      await navigator.clipboard.writeText(latestCreateCode);
+      await copyTextToClipboard(latestCreateCode);
       showSuccess("Puzzle code copied to clipboard.");
     } catch {
       showError("Could not copy code to clipboard.");
     }
   }
 
-  function applySandboxSize() {
-    const rows = Math.max(4, parseInt(sandboxRows || "8", 10));
-    const cols = Math.max(4, parseInt(sandboxCols || "8", 10));
-    const maxIdx = rows * cols;
-    setSandboxBlocks((prev) => new Set([...prev].filter((i) => i < maxIdx)));
-    setSandboxShaded((prev) => new Set([...prev].filter((i) => i < maxIdx)));
-    setSandboxArrows((prev) => prev.map((p) => p.filter((i) => i < maxIdx)).filter((p) => p.length >= 2));
-    commitSandboxSnapshot();
+  async function copyTextToClipboard(value: string): Promise<void> {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+
+    const textArea = document.createElement("textarea");
+    textArea.value = value;
+    textArea.setAttribute("readonly", "true");
+    textArea.style.position = "fixed";
+    textArea.style.opacity = "0";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    const success = document.execCommand("copy");
+    document.body.removeChild(textArea);
+    if (!success) {
+      throw new Error("copy failed");
+    }
+  }
+
+  async function onShareDailyResult() {
+    if (lastSolveSeconds === null) {
+      return;
+    }
+    const puzzleDate = dailyChallenge?.date ?? today;
+    const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "8×8", "10×10"];
+    const stageLines = stageLabels.map((label, index) => `⏱️ ${label}: ${formatSeconds(dailyStageSolveSeconds[index] ?? 0)}`);
+    const shareText = [
+      `Evolvle ${puzzleDate}`,
+      ...stageLines,
+      `⏱️ Total: ${formatSeconds(lastSolveSeconds)}`,
+    ].join("\n");
+
+    setShareResultBusy(true);
+    try {
+      await copyTextToClipboard(shareText);
+
+      const ua = navigator.userAgent.toLowerCase();
+      const mobileShare = /iphone|ipad|ipod|android/.test(ua);
+      if (mobileShare && navigator.share) {
+        try {
+          await navigator.share({ text: shareText });
+        } catch {
+        }
+      }
+      showSuccess("Daily result copied to clipboard.");
+    } catch {
+      showError("Could not share result.");
+    } finally {
+      setShareResultBusy(false);
+    }
+  }
+
+  function closeRulesModal() {
+    localStorage.setItem(RULES_SEEN_KEY, "1");
+    setRulesModalOpen(false);
+  }
+
+  function onResetDaily() {
+    if (!dailyPuzzle || !dailyChallenge) {
+      return;
+    }
+    setActiveDailyFilled(initialFilled(dailyPuzzle));
+    setActiveDailyIssues([]);
+    setActiveDailyResult("");
+    setDailyStageElapsedBaseSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? 0 : value)));
+    if (dailyChallengeStarted && dailyStageSolveSeconds[dailyActiveStageIndex] === null) {
+      setDailyActiveStageStartedAtMs(Date.now());
+    }
+    const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
+    const nextSolutions = dailyChallenge?.stages.map((_, index) => (index === dailyActiveStageIndex ? null : existingProgress?.stageSolutions[index] ?? null)) ?? [];
+    const nextTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? null : value));
+    writeJson(dailyProgressKey(activeDailyDate), {
+      challengeId: dailyChallenge.challengeId,
+      startedAtMs: dailyChallengeStartedAtMs,
+      stageSolveSeconds: nextTimes,
+      stageSolutions: nextSolutions,
+    } satisfies LocalDailyProgress);
   }
 
   if (loading) {
     return <div className="page">{busyMessage}</div>;
   }
 
-  const showFullScreen = location.pathname === "/" || location.pathname === "/account" || location.pathname === "/auth/oauth-callback";
+  const showFullScreen = location.pathname === "/";
 
   return (
     <div className="app-shell">
-      {!showFullScreen && <AppNav activeTab={activeTab} onNavigate={goToTab} onBrandClick={goHome} />}
+      {!showFullScreen && (
+        <div className="site-bg" aria-hidden="true">
+          <div className="wordle-bg wordle-bg-main" />
+          <div className="wordle-bg wordle-bg-grid" />
+          <div className="wordle-bg wordle-bg-vignette" />
+        </div>
+      )}
 
-      <main className={showFullScreen ? "page page-full" : "page"}>
+      {!showFullScreen && (
+        <AppNav
+          activeTab={activeTab}
+          onNavigate={goToTab}
+          onBrandClick={goHome}
+          onOpenRules={() => setRulesModalOpen(true)}
+          onOpenStats={() => setStatsModalOpen(true)}
+        />
+      )}
+
+      <main className={showFullScreen ? "page page-full" : "page page-topbar"}>
         <Routes>
           <Route
             path="/"
             element={
               <HomePage
-                puzzleNumber={dailyPuzzle ? String(dailyPuzzle.seed) : null}
+                puzzleNumber={dailyChallenge?.stages.length ? String(dailyChallenge.stages[0].seed + 1) : null}
                 todayLabel={landingDateLabel}
-                footerText={landingFooter}
-                showLogin={!me}
-                onLogin={() => navigate("/account")}
                 onStartDaily={() => navigate("/daily")}
               />
             }
           />
           <Route
-            path="/auth/oauth-callback"
-            element={<OAuthCallbackPage onSuccess={(message) => void onOAuthCallbackSuccess(message)} onError={onOAuthCallbackError} />}
-          />
-          <Route
             path="/daily"
             element={
               <DailyPage
-                puzzle={dailyPuzzle}
+                challenge={dailyChallenge}
+                activeStageIndex={dailyActiveStageIndex}
                 filled={dailyFilled}
                 issues={dailyIssues}
                 result={dailyResult}
-                onFilledChange={setDailyFilled}
+                stageSolveSeconds={dailyStageSolveSeconds}
+                totalElapsedSeconds={totalElapsedSeconds}
+                totalSolvedSeconds={dailySolvedSeconds}
+                transitionDirection={dailyTransitionDirection}
+                onFilledChange={setActiveDailyFilled}
                 onCheck={() => void onCheckDaily()}
-                onReset={() => {
-                  if (!dailyPuzzle) {
-                    return;
-                  }
-                  setDailyFilled(initialFilled(dailyPuzzle));
-                  setDailyIssues([]);
-                  setDailyResult("");
-                }}
+                onReset={onResetDaily}
                 hasStarted={dailyHasStarted}
-                statusLoading={dailyStatusLoading || meLoading}
-                solvedSeconds={dailySolvedSeconds}
-                elapsedSeconds={elapsedSeconds}
+                statusLoading={dailyStatusLoading}
                 onStartTimer={() => void onStartDailyTimer()}
-                meEmail={me?.email ?? null}
+                onPrevStage={() => transitionToStage(dailyActiveStageIndex - 1, "right")}
+                onNextStage={() => transitionToStage(dailyActiveStageIndex + 1, "left")}
+                onSelectStage={(index) => transitionToStage(index, index < dailyActiveStageIndex ? "right" : "left")}
+                onShareResult={() => void onShareDailyResult()}
+                shareBusy={shareResultBusy}
               />
             }
           />
@@ -835,19 +1164,6 @@ export default function App() {
             path="/create"
             element={
               <CreatePage
-                createMode={createMode}
-                setCreateMode={setCreateMode}
-                createUseSize={createUseSize}
-                setCreateUseSize={setCreateUseSize}
-                createSize={createSize}
-                setCreateSize={setCreateSize}
-                createRows={createRows}
-                setCreateRows={setCreateRows}
-                createCols={createCols}
-                setCreateCols={setCreateCols}
-                createMinArrows={createMinArrows}
-                setCreateMinArrows={setCreateMinArrows}
-                onGenerateRandom={() => void createRandomPuzzle()}
                 sandboxRows={sandboxRows}
                 setSandboxRows={setSandboxRows}
                 sandboxCols={sandboxCols}
@@ -860,24 +1176,9 @@ export default function App() {
                 setSandboxShaded={setSandboxShaded}
                 sandboxArrows={sandboxArrows}
                 setSandboxArrows={setSandboxArrows}
-                onApplySandboxSize={applySandboxSize}
                 onCreateSandbox={() => void createSandboxPuzzle()}
                 latestCreateCode={latestCreateCode}
                 onCopyCreateCode={() => void copyCreateCodeToClipboard()}
-                puzzle={createPuzzle}
-                filled={createFilled}
-                issues={createIssues}
-                result={createResult}
-                onFilledChange={setCreateFilled}
-                onCheck={() => void onCheckCreate()}
-                onReset={() => {
-                  if (!createPuzzle) {
-                    return;
-                  }
-                  setCreateFilled(initialFilled(createPuzzle));
-                  setCreateIssues([]);
-                  setCreateResult("");
-                }}
                 onSandboxCommit={commitSandboxSnapshot}
               />
             }
@@ -893,7 +1194,7 @@ export default function App() {
                 filled={loadFilled}
                 issues={loadIssues}
                 result={loadResult}
-                onFilledChange={setLoadFilled}
+                onFilledChange={setLoadFilledWithFeedbackClear}
                 onCheck={() => void onCheckLoad()}
                 onReset={() => {
                   if (!loadPuzzle) {
@@ -906,59 +1207,164 @@ export default function App() {
               />
             }
           />
-          <Route
-            path="/friends"
-            element={
-              <FriendsPage
-                meEmail={me?.email ?? null}
-                today={today}
-                friendEmail={friendEmail}
-                setFriendEmail={setFriendEmail}
-                onAddFriend={() => void onAddFriend()}
-                friends={friends}
-                leaderboard={leaderboard}
-              />
-            }
-          />
-          <Route
-            path="/account"
-            element={
-              <AccountPage
-                meEmail={me?.email ?? null}
-                stats={stats}
-                email={email}
-                setEmail={setEmail}
-                password={password}
-                setPassword={setPassword}
-                step={accountStep}
-                message={accountMessage}
-                busy={accountBusy}
-                providers={accountProviders}
-                onContinueEmail={() => void onStartEmail()}
-                onCreatePassword={() => void onCreatePassword()}
-                onLoginPassword={() => void onLogin()}
-                onOAuth={(provider) => void onOAuthLogin(provider)}
-                onBack={() => resetAccountFlow()}
-                onGoLanding={() => navigate("/")}
-                onLogout={() => void onLogout()}
-              />
-            }
-          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
 
       {toast && <div className={toast.kind === "error" ? "toast toast-error" : "toast toast-success"}>{toast.message}</div>}
 
+      {rulesModalOpen && (
+        <div className="modal-overlay" onClick={closeRulesModal}>
+          <div className="rules-modal" onClick={(event) => event.stopPropagation()}>
+            <h3>How to Play Evolvle</h3>
+
+            <div className="rule-definitions">
+              <p><strong>Blocks</strong> are the blue squares you fill in to solve the puzzle.</p>
+              <p><strong>Polyominoes</strong> are groups of edge-connected blocks.</p>
+              <p><strong>Shaded squares</strong> are clue cells that must stay empty.</p>
+            </div>
+
+            <div className="rule-example">
+              <img className="rule-diagram-image" src="/rules/polyomino-rule.svg" alt="Polyomino rule example" />
+              <p><strong>Polyomino rule:</strong> Each polyomino must touch an arrow anchor.</p>
+            </div>
+
+            <div className="rule-example">
+              <img className="rule-diagram-image" src="/rules/arrow-rule.svg" alt="Arrow rule example" />
+              <p><strong>Arrow rule:</strong> Each arrow must have at least two polyominoes touching it.</p>
+            </div>
+
+            <div className="rule-example">
+              <img className="rule-diagram-image" src="/rules/shape-rule.svg" alt="Shape rule example" />
+              <p><strong>Shape rule:</strong> Along an arrow, the next polyomino must have one more block than the previous polyomino.</p>
+            </div>
+
+            <button onClick={closeRulesModal}>Got it</button>
+          </div>
+        </div>
+      )}
+
+      {statsModalOpen && (
+        <div className="modal-overlay" onClick={() => setStatsModalOpen(false)}>
+          <div className="stats-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-title-row">
+              <h3>Your Stats</h3>
+              <button className="modal-close" onClick={() => setStatsModalOpen(false)} aria-label="Close statistics">✕</button>
+            </div>
+            <div className="stats-grid">
+              <div className="stats-tile"><strong>{stats.gamesPlayed}</strong><span>Puzzles Played</span></div>
+              <div className="stats-tile"><strong>{stats.winRate}%</strong><span>Win %</span></div>
+              <div className="stats-tile"><strong>{stats.currentStreak}</strong><span>Current Streak</span></div>
+              <div className="stats-tile"><strong>{stats.maxStreak}</strong><span>Max Streak</span></div>
+            </div>
+            {solveGraph && (
+              <div className="stats-history">
+                <p className="meta-line">Recent solve times (last {recentSolveTimes.length})</p>
+                <div className="time-graph-wrap" onMouseLeave={() => setHoveredPoint(null)}>
+                  <svg className="time-graph" viewBox={`0 0 ${solveGraph.width} ${solveGraph.height}`} role="img" aria-label="Daily solve times chart">
+                    <defs>
+                      <linearGradient id="solveLineGradient" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#8ec0ff" />
+                        <stop offset="100%" stopColor="#4f7df2" />
+                      </linearGradient>
+                    </defs>
+
+                    {solveGraph.yTicks.map((tick) => (
+                      <g key={`y-${tick.value}`}>
+                        <line
+                          x1={solveGraph.paddingLeft}
+                          y1={tick.y}
+                          x2={solveGraph.paddingLeft + solveGraph.plotWidth}
+                          y2={tick.y}
+                          className="time-graph-grid"
+                        />
+                        <text x={solveGraph.paddingLeft - 8} y={tick.y + 4} textAnchor="end" className="time-graph-y-label">
+                          {formatSeconds(tick.value)}
+                        </text>
+                      </g>
+                    ))}
+
+                    <line
+                      x1={solveGraph.paddingLeft}
+                      y1={solveGraph.paddingTop}
+                      x2={solveGraph.paddingLeft}
+                      y2={solveGraph.paddingTop + solveGraph.plotHeight}
+                      className="time-graph-axis"
+                    />
+                    <line
+                      x1={solveGraph.paddingLeft}
+                      y1={solveGraph.paddingTop + solveGraph.plotHeight}
+                      x2={solveGraph.paddingLeft + solveGraph.plotWidth}
+                      y2={solveGraph.paddingTop + solveGraph.plotHeight}
+                      className="time-graph-axis"
+                    />
+
+                    <path d={solveGraph.linePath} className="time-graph-line" />
+
+                    {solveGraph.points.map((point, index) => (
+                      <g key={`${point.puzzleDate}-${index}`}>
+                        <circle
+                          cx={point.x}
+                          cy={point.y}
+                          r="13"
+                          className="time-graph-hit"
+                          onMouseEnter={() => setHoveredPoint(point)}
+                          onFocus={() => setHoveredPoint(point)}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${formatLongDate(point.puzzleDate)} solve time ${formatSeconds(point.solveSeconds)}`}
+                        />
+                        <circle cx={point.x} cy={point.y} r="5" className="time-graph-point" />
+                        {(index % solveGraph.labelEvery === 0 || index === solveGraph.points.length - 1) && (
+                          <text x={point.x} y={solveGraph.paddingTop + solveGraph.plotHeight + 18} textAnchor="middle" className="time-graph-x-label">
+                            {formatChartDateLabel(point.puzzleDate)}
+                          </text>
+                        )}
+                      </g>
+                    ))}
+                  </svg>
+
+                  {hoveredPoint && (
+                    <div
+                      className="time-graph-tooltip"
+                      style={{
+                        left: `${clamp((hoveredPoint.x / solveGraph.width) * 100, 14, 86)}%`,
+                        top: `${(hoveredPoint.y / solveGraph.height) * 100}%`,
+                      }}
+                    >
+                      <strong>{formatLongDate(hoveredPoint.puzzleDate)}</strong>
+                      <span>6x6: {formatSeconds(hoveredPoint.stageSolveSeconds?.[0] ?? 0)}</span>
+                      <span>8x8: {formatSeconds(hoveredPoint.stageSolveSeconds?.[1] ?? 0)}</span>
+                      <span>10x10: {formatSeconds(hoveredPoint.stageSolveSeconds?.[2] ?? 0)}</span>
+                      <span>Total: {formatSeconds(hoveredPoint.challengeTotalSeconds ?? hoveredPoint.solveSeconds)}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!recentSolveTimes.length && <p className="meta-line">Solve a few dailies to build your timing chart.</p>}
+          </div>
+        </div>
+      )}
+
       {winModalOpen && (
         <div className="modal-overlay" onClick={() => setWinModalOpen(false)}>
           <div className="win-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>🎉 Puzzle Solved!</h3>
-            <p>Great work on Evolvle.</p>
+            <h3>🎉 Daily Challenge Solved!</h3>
+            <p>Great work across all three boards.</p>
             <p>
-              Time: <strong>{lastSolveSeconds !== null ? `${Math.floor(lastSolveSeconds / 60).toString().padStart(2, "0")}:${(lastSolveSeconds % 60).toString().padStart(2, "0")}` : "--:--"}</strong>
+              Total Time: <strong>{lastSolveSeconds !== null ? formatSeconds(lastSolveSeconds) : "--:--"}</strong>
             </p>
-            <button onClick={() => setWinModalOpen(false)}>Continue</button>
+            <p>
+              Your Time: <strong>{lastSolveSeconds !== null ? formatSeconds(lastSolveSeconds) : "--:--"}</strong>
+            </p>
+            <div className="actions actions-centered">
+              <button onClick={() => void onShareDailyResult()} disabled={shareResultBusy || lastSolveSeconds === null}>
+                {shareResultBusy ? "Sharing..." : "Share Result"}
+              </button>
+              <button onClick={() => setWinModalOpen(false)}>Continue</button>
+            </div>
           </div>
         </div>
       )}
