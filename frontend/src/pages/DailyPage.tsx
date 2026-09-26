@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import EvolminoBoard from "../components/EvolminoBoard";
 import type { DailyChallengePayload, ValidationIssue } from "../lib/types";
+import { formatDurationAdaptive } from "../lib/time";
 
 function asSet(values: number[]): Set<number> {
   return new Set(values);
@@ -17,37 +18,31 @@ function collectIssueCells(issues: ValidationIssue[]): Set<number> {
   return out;
 }
 
-function formatSeconds(total: number): string {
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
 type Props = {
   challenge: DailyChallengePayload | null;
+  unavailableMessage?: string;
   activeStageIndex: number;
   filled: Set<number>;
   issues: ValidationIssue[];
   result: string;
-  stageSolveSeconds: Array<number | null>;
+  stageSolveSeconds: Array<number | "gave_up" | null>;
   totalElapsedSeconds: number;
   totalSolvedSeconds: number | null;
+  challengeFinished: boolean;
   hasStarted: boolean;
   statusLoading: boolean;
   transitionDirection: "left" | "right" | null;
   onFilledChange: (next: Set<number>) => void;
   onCheck: () => void;
+  onGiveUp: () => void;
   onReset: () => void;
   onStartTimer: () => void;
-  onPrevStage: () => void;
-  onNextStage: () => void;
   onSelectStage: (index: number) => void;
   onShareResult: () => void;
   shareBusy: boolean;
 };
 
 export default function DailyPage(props: Props) {
-  const stageCount = props.challenge?.stages.length ?? 0;
   const stage = props.challenge?.stages[props.activeStageIndex] ?? null;
 
   const givenSquares = useMemo(() => asSet(stage?.givenSquares ?? []), [stage]);
@@ -55,52 +50,55 @@ export default function DailyPage(props: Props) {
   const highlightedCells = useMemo(() => collectIssueCells(props.issues), [props.issues]);
 
   const allSolved = props.totalSolvedSeconds !== null;
+  const challengeFinishedWithGiveUp = props.challengeFinished && !allSolved;
   const boardLocked = props.statusLoading || (!props.hasStarted && !allSolved) || stage === null;
-  const canShowDailyActions = props.hasStarted && !allSolved && stage !== null && props.stageSolveSeconds[props.activeStageIndex] === null;
+  const canShowDailyActions = props.hasStarted && !props.challengeFinished && stage !== null && props.stageSolveSeconds[props.activeStageIndex] === null;
 
   if (!props.challenge || !stage) {
     return (
-      <section className="daily-page-shell daily-play-wrap daily-play-wrap-single">
-        <h1 className="daily-page-title">Daily Challenge</h1>
-        <section className="daily-play daily-play-plain">
-          <p className="meta-line">Daily challenge unavailable.</p>
-        </section>
+      <section className="feature-page-shell">
+        <div className="feature-card tab-panel">
+          <h2>Daily Puzzle</h2>
+          <p className="meta-line">{props.unavailableMessage || "Daily challenge unavailable."}</p>
+        </div>
       </section>
     );
   }
 
   return (
     <section className="daily-page-shell daily-play-wrap daily-play-wrap-single">
-      <h1 className="daily-page-title">Daily Challenge</h1>
+      <h1 className="daily-page-title daily-page-title-spacer" aria-label="Daily Challenge"> </h1>
       <section className={props.hasStarted && !allSolved ? "daily-play daily-play-plain daily-focus-mode" : "daily-play daily-play-plain"}>
         {allSolved && (
           <div className="daily-solved-banner" role="status" aria-live="polite">
             <strong>🎉 Daily Complete!</strong>
-            <span>{formatSeconds(props.totalSolvedSeconds ?? 0)}</span>
+            <span>{formatDurationAdaptive(props.totalSolvedSeconds ?? 0)}</span>
           </div>
         )}
 
-        <div className="daily-stage-nav" aria-label="Daily challenge stages">
-          <button
-            type="button"
-            className="daily-stage-arrow"
-            onClick={props.onPrevStage}
-            disabled={props.activeStageIndex <= 0}
-            aria-label="Previous stage"
-          >
-            ←
-          </button>
+        {challengeFinishedWithGiveUp && (
+          <div className="daily-solved-banner" role="status" aria-live="polite">
+            <strong>Daily Ended</strong>
+            <span>At least one board marked X</span>
+          </div>
+        )}
 
+        <div
+          className="daily-stage-nav"
+          aria-label="Daily challenge stages"
+        >
           <div className="daily-stage-pills">
             {props.challenge.stages.map((entry, index) => {
               const isActive = index === props.activeStageIndex;
-              const solvedSeconds = props.stageSolveSeconds[index];
-              const solved = solvedSeconds !== null;
+              const outcome = props.stageSolveSeconds[index];
+              const solved = typeof outcome === "number";
+              const gaveUp = outcome === "gave_up";
               const label = entry.stageLabel || `${entry.rows}×${entry.cols}`;
               const className = [
                 "daily-stage-pill",
                 isActive ? "daily-stage-pill-active" : "",
                 solved ? "daily-stage-pill-solved" : "",
+                gaveUp ? "daily-stage-pill-gave-up" : "",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -108,26 +106,16 @@ export default function DailyPage(props: Props) {
               return (
                 <button key={entry.puzzleId} type="button" className={className} onClick={() => props.onSelectStage(index)}>
                   <span>{label}</span>
-                  <small>{solved ? formatSeconds(solvedSeconds) : "--:--"}</small>
+                  <small>{solved ? formatDurationAdaptive(outcome) : gaveUp ? "X" : "--:--"}</small>
                 </button>
               );
             })}
           </div>
-
-          <button
-            type="button"
-            className="daily-stage-arrow"
-            onClick={props.onNextStage}
-            disabled={props.activeStageIndex >= stageCount - 1}
-            aria-label="Next stage"
-          >
-            →
-          </button>
         </div>
 
         <div className="timer-row timer-row-readonly">
           <span className="timer-label">Total Time</span>
-          <span className="timer-value">{formatSeconds(props.totalSolvedSeconds ?? props.totalElapsedSeconds)}</span>
+          <span className="timer-value">{formatDurationAdaptive(props.totalSolvedSeconds ?? props.totalElapsedSeconds)}</span>
         </div>
 
         <div className={boardLocked ? "daily-board-shell daily-board-shell-locked" : "daily-board-shell"}>
@@ -165,7 +153,7 @@ export default function DailyPage(props: Props) {
                 arrowPaths={stage.arrowPaths}
                 filledCells={props.filled}
                 highlightedCells={highlightedCells}
-                disabled={props.statusLoading || !props.hasStarted || allSolved || props.stageSolveSeconds[props.activeStageIndex] !== null}
+                disabled={props.statusLoading || !props.hasStarted || props.challengeFinished || props.stageSolveSeconds[props.activeStageIndex] !== null}
                 dimWhenDisabled={false}
                 onChange={props.onFilledChange}
               />
@@ -177,10 +165,11 @@ export default function DailyPage(props: Props) {
           <div className="actions actions-centered daily-focus-actions">
             <button onClick={props.onCheck} disabled={props.statusLoading}>Check Solution</button>
             <button onClick={props.onReset} disabled={props.statusLoading}>Reset</button>
+            <button onClick={props.onGiveUp} disabled={props.statusLoading}>Give Up</button>
           </div>
         )}
 
-        {allSolved && (
+        {props.challengeFinished && (
           <div className="actions actions-centered daily-focus-actions">
             <button onClick={props.onShareResult} disabled={props.shareBusy || props.statusLoading}>
               {props.shareBusy ? "Sharing..." : "Share Result"}

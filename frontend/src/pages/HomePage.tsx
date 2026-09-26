@@ -14,7 +14,7 @@ export default function HomePage({ puzzleNumber, todayLabel, onStartDaily }: Pro
       <div className="wordle-center">
         <img src="/evolvle-mark.svg" alt="Evolvle logo" className="wordle-logo" />
         <h1>Evolvle</h1>
-        <p className="wordle-description">Solve an evolving polyomino puzzle.</p>
+        <p className="wordle-description">Solve evolving polyomino puzzles.</p>
 
         <div className="wordle-actions">
           <button className="cta-primary" onClick={onStartDaily}>Play</button>

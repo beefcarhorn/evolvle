@@ -12,8 +12,8 @@
   }
 
   .top-nav-main-group {
-    overflow-x: auto;
-    max-width: calc(100vw - 170px);
+    overflow: hidden;
+    min-width: 0;
     padding-bottom: 0.1rem;
   }
 
@@ -82,12 +82,12 @@
 
   .daily-play-wrap {
     margin: 0 -1.2rem;
-    overflow-x: hidden;
+    overflow-x: visible;
   }
 
   .daily-card,
   .feature-play-card {
-    overflow-x: hidden;
+    overflow-x: visible;
   }
 
   .toast {

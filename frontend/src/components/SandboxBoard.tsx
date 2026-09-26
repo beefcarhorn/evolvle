@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 type Tool = "block" | "shaded" | "erase" | "arrow";
 
@@ -38,11 +38,65 @@ function findArrowHead(arrowPaths: number[][], idx: number): number {
 export default function SandboxBoard(props: Props) {
   const { rows, cols, blocks, shaded, arrowPaths, tool, onBlocksChange, onShadedChange, onArrowPathsChange, onCommit } = props;
 
-  const [mouseDown, setMouseDown] = useState(false);
+  const [pointerDown, setPointerDown] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [paintMode, setPaintMode] = useState<PaintMode | null>(null);
   const [editArrowIndex, setEditArrowIndex] = useState<number | null>(null);
   const [draftArrow, setDraftArrow] = useState<number[]>([]);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
+  const [hostWidth, setHostWidth] = useState<number>(0);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const lastDragCellRef = useRef<number | null>(null);
+
+  const boardWidth = cols * CELL;
+  const boardHeight = rows * CELL;
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) {
+      return;
+    }
+
+    const syncWidth = () => setHostWidth(host.clientWidth);
+    syncWidth();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => syncWidth());
+      observer.observe(host);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const boardScale = useMemo(() => {
+    if (viewportWidth >= 980) {
+      return 1;
+    }
+    const viewportPadding = viewportWidth < 540 ? 20 : viewportWidth < 760 ? 28 : 36;
+    const viewportAvailable = Math.max(250, viewportWidth - viewportPadding);
+    const containerAvailable = hostWidth > 0 ? hostWidth : viewportAvailable;
+    const availableWidth = Math.min(viewportAvailable, containerAvailable);
+    return Math.min(1, Math.max(0.65, availableWidth / boardWidth));
+  }, [boardWidth, hostWidth, viewportWidth]);
+
+  const boardScaleStyle: CSSProperties = {
+    "--board-width": `${boardWidth}px`,
+    "--board-height": `${boardHeight}px`,
+    "--board-scale": String(boardScale),
+  } as CSSProperties;
 
   const displayArrowPaths = useMemo(() => {
     if (!draftArrow.length) {
@@ -93,6 +147,22 @@ export default function SandboxBoard(props: Props) {
     }
     onBlocksChange(nextBlocks);
     onShadedChange(nextShaded);
+  };
+
+  const eraseArrowHeadAt = (idx: number): boolean => {
+    const headIndex = findArrowHead(arrowPaths, idx);
+    if (headIndex < 0) {
+      return false;
+    }
+    const nextPaths = [...arrowPaths];
+    const targetPath = nextPaths[headIndex];
+    if (targetPath.length <= 2) {
+      nextPaths.splice(headIndex, 1);
+    } else {
+      nextPaths[headIndex] = targetPath.slice(0, -1);
+    }
+    onArrowPathsChange(nextPaths);
+    return true;
   };
 
   const finalizeArrow = () => {
@@ -156,132 +226,192 @@ export default function SandboxBoard(props: Props) {
     return "cell-preview-shaded";
   };
 
+  const getCellIndexFromPoint = (clientX: number, clientY: number): number | null => {
+    if (typeof document === "undefined") {
+      return null;
+    }
+    const target = document.elementFromPoint(clientX, clientY);
+    if (!(target instanceof HTMLElement)) {
+      return null;
+    }
+    const cell = target.closest<HTMLElement>("[data-cell-index]");
+    if (!cell || !boardRef.current?.contains(cell)) {
+      return null;
+    }
+    const rawIndex = cell.dataset.cellIndex;
+    if (!rawIndex) {
+      return null;
+    }
+    const parsed = Number.parseInt(rawIndex, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const finishPointerInteraction = () => {
+    setPointerDown(false);
+    setPaintMode(null);
+    setHoveredIndex(null);
+    activePointerIdRef.current = null;
+    lastDragCellRef.current = null;
+    if (tool === "arrow") {
+      finalizeArrow();
+    } else {
+      onCommit?.();
+    }
+  };
+
   return (
-    <div
-      className="board-wrap"
-      onMouseLeave={() => {
-        setMouseDown(false);
-        setPaintMode(null);
-        setHoveredIndex(null);
-        if (tool === "arrow") {
-          finalizeArrow();
-        } else {
-          onCommit?.();
-        }
-      }}
-    >
-      <svg width={cols * CELL} height={rows * CELL} className="arrow-overlay">
-        <defs>
-          <marker id="sandbox-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head" />
-          </marker>
-        </defs>
-        {polylines}
-        {draftHead !== null && (
-          <circle
-            cx={(draftHead % cols) * CELL + CELL / 2}
-            cy={Math.floor(draftHead / cols) * CELL + CELL / 2}
-            r={4}
-            className="arrow-draft-head"
-          />
-        )}
-      </svg>
+    <div className="board-scale-host" ref={hostRef}>
+      <div className="board-scale-shell" style={boardScaleStyle}>
+        <div
+          className="board-wrap"
+          onPointerLeave={() => {
+            if (!pointerDown) {
+              return;
+            }
+            finishPointerInteraction();
+          }}
+        >
+          <svg width={boardWidth} height={boardHeight} className="arrow-overlay">
+            <defs>
+              <marker id="sandbox-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head" />
+              </marker>
+            </defs>
+            {polylines}
+            {draftHead !== null && (
+              <circle
+                cx={(draftHead % cols) * CELL + CELL / 2}
+                cy={Math.floor(draftHead / cols) * CELL + CELL / 2}
+                r={4}
+                className="arrow-draft-head"
+              />
+            )}
+          </svg>
 
-      <div
-        className="board"
-        style={{ gridTemplateColumns: `repeat(${cols}, ${CELL}px)` }}
-        onMouseUp={() => {
-          setMouseDown(false);
-          setPaintMode(null);
-          if (tool === "arrow") {
-            finalizeArrow();
-          } else {
-            onCommit?.();
-          }
-        }}
-      >
-        {Array.from({ length: rows * cols }, (_, idx) => {
-          const isBlock = blocks.has(idx);
-          const isShaded = shaded.has(idx);
-          const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
-          const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
-          const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
-          const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
-          const className = [
-            "cell",
-            isBlock ? "cell-filled" : "",
-            isShaded ? "cell-given-shade" : "",
-            joinsShadedUp ? "cell-shaded-join-up" : "",
-            joinsShadedRight ? "cell-shaded-join-right" : "",
-            joinsShadedDown ? "cell-shaded-join-down" : "",
-            joinsShadedLeft ? "cell-shaded-join-left" : "",
-            previewClass(idx),
-          ]
-            .filter(Boolean)
-            .join(" ");
+          <div
+            ref={boardRef}
+            className="board"
+            style={{ gridTemplateColumns: `repeat(${cols}, ${CELL}px)` }}
+            onPointerMove={(event) => {
+              const idx = getCellIndexFromPoint(event.clientX, event.clientY);
+              setHoveredIndex(idx);
+              if (!pointerDown || activePointerIdRef.current !== event.pointerId || idx === null || idx === lastDragCellRef.current) {
+                return;
+              }
+              lastDragCellRef.current = idx;
+              if (tool === "arrow") {
+                onArrowEnter(idx);
+                return;
+              }
+              if (tool === "erase") {
+                eraseArrowHeadAt(idx);
+              }
+              if (paintMode) {
+                applyPaint(idx, paintMode);
+              }
+            }}
+            onPointerUp={(event) => {
+              if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) {
+                return;
+              }
+              finishPointerInteraction();
+            }}
+            onPointerCancel={(event) => {
+              if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) {
+                return;
+              }
+              finishPointerInteraction();
+            }}
+            onLostPointerCapture={() => {
+              if (!pointerDown) {
+                return;
+              }
+              finishPointerInteraction();
+            }}
+          >
+            {Array.from({ length: rows * cols }, (_, idx) => {
+              const isBlock = blocks.has(idx);
+              const isShaded = shaded.has(idx);
+              const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
+              const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
+              const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
+              const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
+              const className = [
+                "cell",
+                isBlock ? "cell-filled" : "",
+                isShaded ? "cell-given-shade" : "",
+                joinsShadedUp ? "cell-shaded-join-up" : "",
+                joinsShadedRight ? "cell-shaded-join-right" : "",
+                joinsShadedDown ? "cell-shaded-join-down" : "",
+                joinsShadedLeft ? "cell-shaded-join-left" : "",
+                previewClass(idx),
+              ]
+                .filter(Boolean)
+                .join(" ");
 
-          return (
-            <button
-              key={idx}
-              type="button"
-              className={className}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setMouseDown(true);
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  className={className}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    activePointerIdRef.current = event.pointerId;
+                    lastDragCellRef.current = idx;
+                    setPointerDown(true);
+                    event.currentTarget.setPointerCapture(event.pointerId);
 
-                if (tool === "arrow") {
-                  const headIndex = findArrowHead(arrowPaths, idx);
-                  if (headIndex >= 0) {
-                    setEditArrowIndex(headIndex);
-                    setDraftArrow([...arrowPaths[headIndex]]);
-                    return;
-                  }
+                    if (tool === "arrow") {
+                      const headIndex = findArrowHead(arrowPaths, idx);
+                      if (headIndex >= 0) {
+                        setEditArrowIndex(headIndex);
+                        setDraftArrow([...arrowPaths[headIndex]]);
+                        return;
+                      }
 
-                  const containing = findArrowContaining(arrowPaths, idx);
-                  if (containing >= 0) {
-                    const path = arrowPaths[containing];
-                    const cut = path.slice(0, path.indexOf(idx) + 1);
-                    setEditArrowIndex(containing);
-                    setDraftArrow(cut);
-                    return;
-                  }
+                      const containing = findArrowContaining(arrowPaths, idx);
+                      if (containing >= 0) {
+                        const path = arrowPaths[containing];
+                        const cut = path.slice(0, path.indexOf(idx) + 1);
+                        setEditArrowIndex(containing);
+                        setDraftArrow(cut);
+                        return;
+                      }
 
-                  setEditArrowIndex(null);
-                  setDraftArrow([idx]);
-                  return;
-                }
+                      setEditArrowIndex(null);
+                      setDraftArrow([idx]);
+                      return;
+                    }
 
-                let mode: PaintMode = "erase";
-                if (tool === "erase") {
-                  mode = "erase";
-                } else if (tool === "block") {
-                  mode = isBlock ? "erase" : "block";
-                } else {
-                  mode = isShaded ? "erase" : "shaded";
-                }
-                setPaintMode(mode);
-                applyPaint(idx, mode);
-              }}
-              onMouseEnter={() => {
-                setHoveredIndex(idx);
-                if (!mouseDown) {
-                  return;
-                }
-                if (tool === "arrow") {
-                  onArrowEnter(idx);
-                  return;
-                }
-                if (paintMode) {
-                  applyPaint(idx, paintMode);
-                }
-              }}
-              onMouseMove={() => setHoveredIndex(idx)}
-              onMouseLeave={() => setHoveredIndex((prev) => (prev === idx ? null : prev))}
-            >
-              <span className="cell-inner" />
-            </button>
-          );
-        })}
+                    if (tool === "erase") {
+                      eraseArrowHeadAt(idx);
+                    }
+
+                    let mode: PaintMode = "erase";
+                    if (tool === "erase") {
+                      mode = "erase";
+                    } else if (tool === "block") {
+                      mode = isBlock ? "erase" : "block";
+                    } else {
+                      mode = isShaded ? "erase" : "shaded";
+                    }
+                    setPaintMode(mode);
+                    applyPaint(idx, mode);
+                  }}
+                  onPointerEnter={() => {
+                    setHoveredIndex(idx);
+                  }}
+                  onPointerMove={() => setHoveredIndex(idx)}
+                  onPointerLeave={() => setHoveredIndex((prev) => (prev === idx ? null : prev))}
+                  onContextMenu={(event) => event.preventDefault()}
+                  data-cell-index={idx}
+                >
+                  <span className="cell-inner" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -19,6 +19,7 @@ type Props = {
   onCreateSandbox: () => void;
   latestCreateCode: string;
   onCopyCreateCode: () => void;
+  onCopyCreateLink: () => void;
   onSandboxCommit: () => void;
 };
 
@@ -44,31 +45,24 @@ export default function CreatePage(props: Props) {
         <h2>Create Puzzle</h2>
 
         <div className="custom-controls create-size-controls">
-          <label htmlFor="sandbox-rows">Rows</label>
-          <input
-            id="sandbox-rows"
-            value={props.sandboxRows}
-            onChange={(e) => props.setSandboxRows(e.target.value)}
-            placeholder="rows"
-          />
-          <label htmlFor="sandbox-cols">Cols</label>
-          <input
-            id="sandbox-cols"
-            value={props.sandboxCols}
-            onChange={(e) => props.setSandboxCols(e.target.value)}
-            placeholder="cols"
-          />
-          <button
-            onClick={() => {
-              props.setSandboxBlocks(new Set());
-              props.setSandboxShaded(new Set());
-              props.setSandboxArrows([]);
-              props.onSandboxCommit();
-            }}
-          >
-            Clear
-          </button>
-          <button onClick={props.onCreateSandbox}>Create Code</button>
+          <div className="create-size-field">
+            <label htmlFor="sandbox-rows">Rows</label>
+            <input
+              id="sandbox-rows"
+              value={props.sandboxRows}
+              onChange={(e) => props.setSandboxRows(e.target.value)}
+              placeholder="rows"
+            />
+          </div>
+          <div className="create-size-field">
+            <label htmlFor="sandbox-cols">Cols</label>
+            <input
+              id="sandbox-cols"
+              value={props.sandboxCols}
+              onChange={(e) => props.setSandboxCols(e.target.value)}
+              placeholder="cols"
+            />
+          </div>
         </div>
 
         <div className="create-tool-grid" role="toolbar" aria-label="Sandbox drawing tools">
@@ -110,7 +104,21 @@ export default function CreatePage(props: Props) {
           </div>
         </div>
 
-        <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} />
+        <div className="row create-board-actions">
+          <button
+            onClick={() => {
+              props.setSandboxBlocks(new Set());
+              props.setSandboxShaded(new Set());
+              props.setSandboxArrows([]);
+              props.onSandboxCommit();
+            }}
+          >
+            Clear
+          </button>
+          <button onClick={props.onCreateSandbox}>Create Code</button>
+        </div>
+
+        <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} onCopyLink={props.onCopyCreateLink} />
       </div>
     </section>
   );

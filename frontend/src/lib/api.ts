@@ -2,13 +2,10 @@ import type {
   CheckResponse,
   DailyChallengePayload,
   PuzzlePayload,
+  PuzzleSolutionPayload,
 } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
-
-export function apiBaseUrl(): string {
-  return API_BASE;
-}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {};
@@ -56,6 +53,10 @@ export function fetchTodayPuzzle(date?: string): Promise<DailyChallengePayload> 
 
 export function fetchPuzzleByCode(code: string): Promise<PuzzlePayload> {
   return request<PuzzlePayload>(`/api/puzzle/by-code/${encodeURIComponent(code)}`);
+}
+
+export function fetchPuzzleSolution(code: string): Promise<PuzzleSolutionPayload> {
+  return request<PuzzleSolutionPayload>(`/api/puzzle/solution/${encodeURIComponent(code)}`);
 }
 
 export function createManualPuzzle(params: {

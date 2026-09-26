@@ -27,11 +27,14 @@ export default function EvolminoBoard({
   dimWhenDisabled = true,
   onChange,
 }: Props) {
-  const [mouseDown, setMouseDown] = useState(false);
+  const [pointerDown, setPointerDown] = useState(false);
   const [dragMode, setDragMode] = useState<"fill" | "erase" | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
   const [hostWidth, setHostWidth] = useState<number>(0);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const lastDragCellRef = useRef<number | null>(null);
 
   const lockedFilled = useMemo(() => new Set(givenSquares), [givenSquares]);
   const boardWidth = cols * CELL;
@@ -73,7 +76,7 @@ export default function EvolminoBoard({
     const viewportAvailable = Math.max(250, viewportWidth - viewportPadding);
     const containerAvailable = hostWidth > 0 ? hostWidth : viewportAvailable;
     const availableWidth = Math.min(viewportAvailable, containerAvailable);
-    return Math.min(1, Math.max(0.42, availableWidth / boardWidth));
+    return Math.min(1, Math.max(0.65, availableWidth / boardWidth));
   }, [boardWidth, hostWidth, viewportWidth]);
 
   const boardScaleStyle: CSSProperties = {
@@ -98,6 +101,33 @@ export default function EvolminoBoard({
     onChange(next);
   };
 
+  const getCellIndexFromPoint = (clientX: number, clientY: number): number | null => {
+    if (typeof document === "undefined") {
+      return null;
+    }
+    const target = document.elementFromPoint(clientX, clientY);
+    if (!(target instanceof HTMLElement)) {
+      return null;
+    }
+    const cell = target.closest<HTMLElement>("[data-cell-index]");
+    if (!cell || !boardRef.current?.contains(cell)) {
+      return null;
+    }
+    const rawIndex = cell.dataset.cellIndex;
+    if (!rawIndex) {
+      return null;
+    }
+    const parsed = Number.parseInt(rawIndex, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const finishDrag = () => {
+    setPointerDown(false);
+    setDragMode(null);
+    activePointerIdRef.current = null;
+    lastDragCellRef.current = null;
+  };
+
   const polylines = arrowPaths.map((path, i) => {
     const points = path
       .map((idx) => {
@@ -115,8 +145,8 @@ export default function EvolminoBoard({
       <div className="board-scale-shell" style={boardScaleStyle}>
         <div
           className="board-wrap"
-          onMouseLeave={() => {
-            setMouseDown(false);
+          onPointerLeave={() => {
+            setPointerDown(false);
             setDragMode(null);
           }}
         >
@@ -138,11 +168,43 @@ export default function EvolminoBoard({
         </svg>
 
           <div
+            ref={boardRef}
             className={disabled && dimWhenDisabled ? "board board-disabled" : "board"}
             style={{ gridTemplateColumns: `repeat(${cols}, ${CELL}px)` }}
-            onMouseUp={() => {
-              setMouseDown(false);
-              setDragMode(null);
+            onPointerMove={(event) => {
+              if (!pointerDown || !dragMode || activePointerIdRef.current !== event.pointerId) {
+                return;
+              }
+              const idx = getCellIndexFromPoint(event.clientX, event.clientY);
+              if (idx === null || idx === lastDragCellRef.current) {
+                return;
+              }
+              lastDragCellRef.current = idx;
+              applyCell(idx, dragMode);
+            }}
+            onPointerUp={(event) => {
+              if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) {
+                return;
+              }
+              finishDrag();
+            }}
+            onPointerLeave={() => {
+              if (!pointerDown) {
+                return;
+              }
+              finishDrag();
+            }}
+            onPointerCancel={(event) => {
+              if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) {
+                return;
+              }
+              finishDrag();
+            }}
+            onLostPointerCapture={() => {
+              if (!pointerDown) {
+                return;
+              }
+              finishDrag();
             }}
           >
             {Array.from({ length: rows * cols }, (_, idx) => {
@@ -171,8 +233,8 @@ export default function EvolminoBoard({
               <button
                 key={idx}
                 className={klass}
-                onMouseDown={(e) => {
-                  e.preventDefault();
+                onPointerDown={(event) => {
+                  event.preventDefault();
                   if (disabled) {
                     return;
                   }
@@ -180,15 +242,15 @@ export default function EvolminoBoard({
                     return;
                   }
                   const mode: "fill" | "erase" = filledCells.has(idx) ? "erase" : "fill";
-                  setMouseDown(true);
+                  activePointerIdRef.current = event.pointerId;
+                  lastDragCellRef.current = idx;
+                  setPointerDown(true);
                   setDragMode(mode);
+                  event.currentTarget.setPointerCapture(event.pointerId);
                   applyCell(idx, mode);
                 }}
-                onMouseEnter={() => {
-                  if (mouseDown && dragMode) {
-                    applyCell(idx, dragMode);
-                  }
-                }}
+                data-cell-index={idx}
+                onContextMenu={(event) => event.preventDefault()}
                 title={`Cell ${idx}`}
                 aria-label={`cell-${idx}`}
                 type="button"

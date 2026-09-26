@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import AppNav from "./components/AppNav";
 import {
   checkPuzzle,
   createManualPuzzle,
+  fetchPuzzleSolution,
   fetchPuzzleByCode,
   fetchTodayPuzzle,
 } from "./lib/api";
-import type { DailyChallengePayload, PuzzlePayload, Stats, ValidationIssue } from "./lib/types";
+import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "./lib/types";
+import { formatDurationAdaptive } from "./lib/time";
 import { TAB_PATHS, type NavTab } from "./lib/view";
 import CreatePage from "./pages/CreatePage";
 import DailyPage from "./pages/DailyPage";
@@ -25,6 +27,7 @@ function todayLocalIso(): string {
 
 const today = todayLocalIso();
 type SandboxTool = "block" | "shaded" | "erase" | "arrow";
+type StageOutcome = number | "gave_up" | null;
 
 type SandboxSnapshot = {
   blocks: number[];
@@ -37,19 +40,10 @@ type Toast = {
   message: string;
 };
 
-type HoveredGraphPoint = {
-  x: number;
-  y: number;
-  puzzleDate: string;
-  solveSeconds: number;
-  challengeTotalSeconds?: number;
-  stageSolveSeconds?: Array<number | null> | null;
-};
-
 type LocalDailyProgress = {
   challengeId: string;
   startedAtMs: number | null;
-  stageSolveSeconds: Array<number | null>;
+  stageSolveSeconds: StageOutcome[];
   stageSolutions: Array<number[] | null>;
 };
 
@@ -114,26 +108,12 @@ function simplifyIssues(issues: ValidationIssue[]): ValidationIssue[] {
   ];
 }
 
-function formatSeconds(total: number): string {
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+function isStageSolved(outcome: StageOutcome): outcome is number {
+  return typeof outcome === "number";
 }
 
-function formatChartDateLabel(value: string): string {
-  return value.slice(5);
-}
-
-function formatLongDate(value: string): string {
-  const parsed = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+function isStageFinished(outcome: StageOutcome): boolean {
+  return outcome !== null;
 }
 
 function setsEqual(a: Set<number>, b: Set<number>): boolean {
@@ -176,102 +156,43 @@ function parseGridDimension(value: string, fallback = 8): number {
   return Math.max(4, parsed);
 }
 
-function normalizeRecentSolveTimes(values: Stats["recentSolveTimes"] | undefined): Array<{
-  puzzleDate: string;
-  solveSeconds: number;
-  challengeTotalSeconds?: number;
-  stageSolveSeconds?: Array<number | null> | null;
-}> {
-  if (!values?.length) {
-    return [];
-  }
-  const bestByDate = new Map<string, {
-    solveSeconds: number;
-    challengeTotalSeconds?: number;
-    stageSolveSeconds?: Array<number | null> | null;
-  }>();
-  for (const row of values) {
-    const previous = bestByDate.get(row.puzzleDate);
-    if (previous === undefined || row.solveSeconds < previous.solveSeconds) {
-      bestByDate.set(row.puzzleDate, {
-        solveSeconds: row.solveSeconds,
-        challengeTotalSeconds: row.challengeTotalSeconds,
-        stageSolveSeconds: row.stageSolveSeconds,
-      });
-    }
-  }
-  return Array.from(bestByDate.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-20)
-    .map(([puzzleDate, value]) => ({
-      puzzleDate,
-      solveSeconds: value.solveSeconds,
-      challengeTotalSeconds: value.challengeTotalSeconds,
-      stageSolveSeconds: value.stageSolveSeconds,
-    }));
-}
-
-function buildSolveGraph(recentSolveTimes: Array<{
-  puzzleDate: string;
-  solveSeconds: number;
-  challengeTotalSeconds?: number;
-  stageSolveSeconds?: Array<number | null> | null;
-}>) {
-  if (!recentSolveTimes.length) {
-    return null;
-  } 
-
-  const width = 640;
-  const height = 260;
-  const paddingLeft = 50;
-  const paddingRight = 14;
-  const paddingTop = 14;
-  const paddingBottom = 42;
-  const plotWidth = width - paddingLeft - paddingRight;
-  const plotHeight = height - paddingTop - paddingBottom;
-
-  const maxSeconds = Math.max(...recentSolveTimes.map((row) => row.solveSeconds));
-  const yMax = Math.max(60, Math.ceil((maxSeconds * 1.1) / 10) * 10);
-  const yTickCount = 4;
-  const yTicks = Array.from({ length: yTickCount + 1 }, (_, index) => {
-    const value = Math.round((yMax * (yTickCount - index)) / yTickCount);
-    const y = paddingTop + (plotHeight * index) / yTickCount;
-    return { value, y };
-  });
-
-  const points = recentSolveTimes.map((row, index) => {
-    const x = recentSolveTimes.length === 1
-      ? paddingLeft + plotWidth / 2
-      : paddingLeft + (plotWidth * index) / (recentSolveTimes.length - 1);
-    const y = paddingTop + plotHeight - (row.solveSeconds / yMax) * plotHeight;
-    return {
-      ...row,
-      x,
-      y,
-    };
-  });
-
-  const linePath = points
-    .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
-    .join(" ");
-
-  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
-
+function clampSnapshotToBoard(snapshot: SandboxSnapshot, maxIdx: number): SandboxSnapshot {
   return {
-    width,
-    height,
-    paddingLeft,
-    paddingTop,
-    plotWidth,
-    plotHeight,
-    yTicks,
-    points,
-    linePath,
-    labelEvery,
+    blocks: snapshot.blocks.filter((index) => index >= 0 && index < maxIdx),
+    shaded: snapshot.shaded.filter((index) => index >= 0 && index < maxIdx),
+    arrows: snapshot.arrows
+      .map((path) => path.filter((index) => index >= 0 && index < maxIdx))
+      .filter((path) => path.length >= 2),
   };
 }
 
-const STATS_STORAGE_KEY = "evolvle_local_stats_v1";
+function resizeWouldMutateSnapshot(
+  snapshot: SandboxSnapshot,
+  fromCols: number,
+  toRows: number,
+  toCols: number,
+): "remove" | "warp" | null {
+  const indices = [
+    ...snapshot.blocks,
+    ...snapshot.shaded,
+    ...snapshot.arrows.flat(),
+  ];
+
+  for (const index of indices) {
+    const row = Math.floor(index / fromCols);
+    const col = index % fromCols;
+    if (row >= toRows || col >= toCols) {
+      return "remove";
+    }
+    const remappedIndex = row * toCols + col;
+    if (remappedIndex !== index) {
+      return "warp";
+    }
+  }
+
+  return null;
+}
+
 const DAILY_PROGRESS_PREFIX = "evolvle_daily_progress_v1_";
 const DAILY_HISTORY_KEY = "evolvle_daily_history_v1";
 const RULES_SEEN_KEY = "evolvle_rules_seen_v1";
@@ -296,70 +217,6 @@ function writeJson(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
-function deriveStatsFromHistory(entries: LocalDailyHistoryEntry[]): Stats {
-  const uniqueByDate = new Map<string, LocalDailyHistoryEntry>();
-  for (const entry of entries) {
-    uniqueByDate.set(entry.date, entry);
-  }
-  const solved = Array.from(uniqueByDate.values()).sort((a, b) => a.date.localeCompare(b.date));
-  const gamesPlayed = solved.length;
-  const gamesWon = solved.length;
-  const winRate = gamesPlayed ? 100 : 0;
-  const avgSolveSeconds = gamesWon
-    ? Math.round(solved.reduce((sum, row) => sum + row.totalSolveSeconds, 0) / gamesWon)
-    : null;
-  const lastPlayedDate = solved.length ? solved[solved.length - 1].date : null;
-
-  let currentStreak = 0;
-  let maxStreak = 0;
-  let previousMs: number | null = null;
-  for (const entry of solved) {
-    const currentMs = Date.parse(`${entry.date}T00:00:00`);
-    if (!Number.isFinite(currentMs)) {
-      continue;
-    }
-    if (previousMs !== null && currentMs - previousMs === 24 * 60 * 60 * 1000) {
-      currentStreak += 1;
-    } else {
-      currentStreak = 1;
-    }
-    if (currentStreak > maxStreak) {
-      maxStreak = currentStreak;
-    }
-    previousMs = currentMs;
-  }
-
-  const recentSolveTimes = solved.slice(-20).map((entry) => ({
-    puzzleDate: entry.date,
-    solveSeconds: entry.totalSolveSeconds,
-    challengeTotalSeconds: entry.totalSolveSeconds,
-    stageSolveSeconds: entry.stageSolveSeconds,
-  }));
-
-  return {
-    gamesPlayed,
-    gamesWon,
-    currentStreak,
-    maxStreak,
-    winRate,
-    avgSolveSeconds,
-    lastPlayedDate,
-    recentSolveTimes,
-  };
-}
-
-function loadLocalStats(): Stats {
-  const stored = readJson<Stats>(STATS_STORAGE_KEY);
-  if (stored) {
-    return stored;
-  }
-  return deriveStatsFromHistory(readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? []);
-}
-
-function saveLocalStats(stats: Stats): void {
-  writeJson(STATS_STORAGE_KEY, stats);
-}
-
 export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -369,13 +226,12 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastQueue, setToastQueue] = useState<Toast[]>([]);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
-  const [statsModalOpen, setStatsModalOpen] = useState(false);
 
   const [dailyChallenge, setDailyChallenge] = useState<DailyChallengePayload | null>(null);
   const [dailyFilledByStage, setDailyFilledByStage] = useState<Set<number>[]>([]);
   const [dailyResultByStage, setDailyResultByStage] = useState<string[]>([]);
   const [dailyIssuesByStage, setDailyIssuesByStage] = useState<ValidationIssue[][]>([]);
-  const [dailyStageSolveSeconds, setDailyStageSolveSeconds] = useState<Array<number | null>>([]);
+  const [dailyStageSolveSeconds, setDailyStageSolveSeconds] = useState<StageOutcome[]>([]);
   const [dailyActiveStageIndex, setDailyActiveStageIndex] = useState(0);
   const [dailyChallengeStartedAtMs, setDailyChallengeStartedAtMs] = useState<number | null>(null);
   const [dailyActiveStageStartedAtMs, setDailyActiveStageStartedAtMs] = useState<number | null>(null);
@@ -387,6 +243,7 @@ export default function App() {
   const [dailyStatusLoading, setDailyStatusLoading] = useState(false);
   const [winModalOpen, setWinModalOpen] = useState(false);
   const [lastSolveSeconds, setLastSolveSeconds] = useState<number | null>(null);
+  const [dailyUnavailableMessage, setDailyUnavailableMessage] = useState<string>("");
 
   const [loadPuzzle, setLoadPuzzle] = useState<PuzzlePayload | null>(null);
   const [loadFilled, setLoadFilled] = useState<Set<number>>(new Set());
@@ -396,10 +253,8 @@ export default function App() {
   const [shareCode, setShareCode] = useState("");
   const [latestCreateCode, setLatestCreateCode] = useState("");
 
-  const [stats, setStats] = useState<Stats>(() => loadLocalStats());
   const [shareResultBusy, setShareResultBusy] = useState(false);
-
-  const [hoveredPoint, setHoveredPoint] = useState<HoveredGraphPoint | null>(null);
+  const lastLoadedCodeFromUrlRef = useRef<string | null>(null);
 
   const [sandboxRows, setSandboxRows] = useState("8");
   const [sandboxCols, setSandboxCols] = useState("8");
@@ -437,19 +292,18 @@ export default function App() {
   const dailyIssues = dailyIssuesByStage[dailyActiveStageIndex] ?? [];
   const dailyHasStarted = dailyChallengeStarted;
   const dailyIsSolved = dailySolvedSeconds !== null;
+  const dailyChallengeFinished = dailyStageSolveSeconds.length > 0 && dailyStageSolveSeconds.every((value) => isStageFinished(value));
   const canSandboxUndo = sandboxHistoryIndex > 0;
   const canSandboxRedo = sandboxHistoryIndex < sandboxHistory.length - 1;
   const activeDailyDate = dailyChallenge?.date ?? today;
-  const recentSolveTimes = useMemo(() => normalizeRecentSolveTimes(stats.recentSolveTimes), [stats.recentSolveTimes]);
-  const solveGraph = useMemo(() => buildSolveGraph(recentSolveTimes), [recentSolveTimes]);
 
   const nowForDaily = Date.now() + dailyClockTick * 0;
   const activeStageRunningSeconds =
-    dailyHasStarted && !dailyIsSolved && dailyActiveStageStartedAtMs !== null
+    dailyHasStarted && !dailyChallengeFinished && dailyActiveStageStartedAtMs !== null
       ? Math.max(0, Math.floor((nowForDaily - dailyActiveStageStartedAtMs) / 1000))
       : 0;
   const totalElapsedSeconds =
-    dailyHasStarted && !dailyIsSolved && dailyChallengeStartedAtMs !== null
+    dailyHasStarted && !dailyChallengeFinished && dailyChallengeStartedAtMs !== null
       ? Math.max(0, Math.floor((nowForDaily - dailyChallengeStartedAtMs) / 1000))
       : dailyStageElapsedBaseSeconds.reduce((sum, value) => sum + value, 0) + activeStageRunningSeconds;
 
@@ -478,10 +332,21 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (!statsModalOpen) {
-      setHoveredPoint(null);
+    if (location.pathname !== "/load") {
+      return;
     }
-  }, [statsModalOpen]);
+    const params = new URLSearchParams(location.search);
+    const code = (params.get("code") || "").trim();
+    if (!code) {
+      return;
+    }
+    if (lastLoadedCodeFromUrlRef.current === code) {
+      return;
+    }
+    lastLoadedCodeFromUrlRef.current = code;
+    setShareCode(code);
+    void loadByCodeValue(code);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (location.pathname !== "/daily" || !dailyChallenge?.stages.length) {
@@ -587,6 +452,18 @@ export default function App() {
     const shadedChanged = !setsEqual(currentShaded, nextShaded);
     const arrowsChanged = !arrowPathsEqual(currentArrows, nextArrows);
 
+    setSandboxHistory((prev) => {
+      let changed = false;
+      const next = prev.map((snapshot) => {
+        const clamped = clampSnapshotToBoard(snapshot, maxIdx);
+        if (!snapshotsEqual(snapshot, clamped)) {
+          changed = true;
+        }
+        return clamped;
+      });
+      return changed ? next : prev;
+    });
+
     if (!blocksChanged && !shadedChanged && !arrowsChanged) {
       return;
     }
@@ -600,6 +477,7 @@ export default function App() {
     if (arrowsChanged) {
       setSandboxArrows(nextArrows);
     }
+
     commitSandboxSnapshot();
   }, [sandboxRows, sandboxCols]);
 
@@ -651,28 +529,11 @@ export default function App() {
     };
   }
 
-  function syncSandboxFromPuzzle(next: PuzzlePayload) {
-    const blocks = new Set(next.givenSquares);
-    const shaded = new Set(next.givenShaded);
-    const arrows = next.arrowPaths.map((path) => [...path]);
-    setSandboxRows(String(next.rows));
-    setSandboxCols(String(next.cols));
-    setSandboxBlocks(blocks);
-    setSandboxShaded(shaded);
-    setSandboxArrows(arrows);
-    const snapshot: SandboxSnapshot = {
-      blocks: Array.from(blocks),
-      shaded: Array.from(shaded),
-      arrows,
-    };
-    setSandboxHistory([snapshot]);
-    setSandboxHistoryIndex(0);
-    sandboxHistoryIndexRef.current = 0;
-  }
-
   function commitSandboxSnapshot() {
     requestAnimationFrame(() => {
-      const nextSnapshot = snapshotFromCurrent();
+      const rows = parseGridDimension(sandboxRows || "8");
+      const cols = parseGridDimension(sandboxCols || "8");
+      const nextSnapshot = clampSnapshotToBoard(snapshotFromCurrent(), rows * cols);
       setSandboxHistory((prev) => {
         const trimmed = prev.slice(0, sandboxHistoryIndexRef.current + 1);
         const last = trimmed[trimmed.length - 1];
@@ -687,10 +548,69 @@ export default function App() {
     });
   }
 
+  function updateSandboxRows(nextValue: string) {
+    if (!/^\d+$/.test(nextValue)) {
+      return;
+    }
+
+    const currentRows = parseGridDimension(sandboxRows || "8");
+    const currentCols = parseGridDimension(sandboxCols || "8");
+    const nextRows = parseGridDimension(nextValue || String(currentRows));
+
+    if (nextRows === currentRows) {
+      setSandboxRows(nextValue);
+      return;
+    }
+
+    const currentSnapshot = snapshotFromCurrent();
+    const changeType = resizeWouldMutateSnapshot(currentSnapshot, currentCols, nextRows, currentCols);
+    if (changeType === "remove") {
+      showError("Resize blocked: this would remove existing board content.");
+      return;
+    }
+    if (changeType === "warp") {
+      showError("Resize blocked: this would warp existing board content.");
+      return;
+    }
+
+    setSandboxRows(nextValue);
+  }
+
+  function updateSandboxCols(nextValue: string) {
+    if (!/^\d+$/.test(nextValue)) {
+      return;
+    }
+
+    const currentRows = parseGridDimension(sandboxRows || "8");
+    const currentCols = parseGridDimension(sandboxCols || "8");
+    const nextCols = parseGridDimension(nextValue || String(currentCols));
+
+    if (nextCols === currentCols) {
+      setSandboxCols(nextValue);
+      return;
+    }
+
+    const currentSnapshot = snapshotFromCurrent();
+    const changeType = resizeWouldMutateSnapshot(currentSnapshot, currentCols, currentRows, nextCols);
+    if (changeType === "remove") {
+      showError("Resize blocked: this would remove existing board content.");
+      return;
+    }
+    if (changeType === "warp") {
+      showError("Resize blocked: this would warp existing board content.");
+      return;
+    }
+
+    setSandboxCols(nextValue);
+  }
+
   function applySandboxSnapshot(snapshot: SandboxSnapshot, index: number) {
-    setSandboxBlocks(new Set(snapshot.blocks));
-    setSandboxShaded(new Set(snapshot.shaded));
-    setSandboxArrows(snapshot.arrows.map((path) => [...path]));
+    const rows = parseGridDimension(sandboxRows || "8");
+    const cols = parseGridDimension(sandboxCols || "8");
+    const clamped = clampSnapshotToBoard(snapshot, rows * cols);
+    setSandboxBlocks(new Set(clamped.blocks));
+    setSandboxShaded(new Set(clamped.shaded));
+    setSandboxArrows(clamped.arrows.map((path) => [...path]));
     sandboxHistoryIndexRef.current = index;
     setSandboxHistoryIndex(index);
   }
@@ -726,7 +646,7 @@ export default function App() {
       }
 
       setDailyStageSolveSeconds(stageTimes);
-      setDailyStageElapsedBaseSeconds(stageTimes.map((value) => value ?? 0));
+      setDailyStageElapsedBaseSeconds(stageTimes.map((value) => (isStageSolved(value) ? value : 0)));
       setDailyIssuesByStage(dailyChallenge.stages.map(() => []));
       setDailyResultByStage(dailyChallenge.stages.map(() => ""));
       setDailyFilledByStage(
@@ -745,16 +665,17 @@ export default function App() {
       const correctedStart = hasMatchingProgress ? (progress?.startedAtMs ?? null) : null;
       setDailyChallengeStartedAtMs(correctedStart);
 
-      const solved = stageTimes.every((value) => value !== null);
-      if (correctedStart !== null && !solved && firstUnsolved !== -1) {
+      const completed = stageTimes.every((value) => value !== null);
+      const solved = stageTimes.every((value) => isStageSolved(value));
+      if (correctedStart !== null && !completed && firstUnsolved !== -1) {
         setDailyActiveStageStartedAtMs(correctedStart);
         setDailyChallengeStarted(true);
       } else {
         setDailyActiveStageStartedAtMs(null);
-        setDailyChallengeStarted(correctedStart !== null || solved);
+        setDailyChallengeStarted(correctedStart !== null || completed);
       }
 
-      setDailySolvedSeconds(solved ? stageTimes.reduce((sum, value) => sum + (value ?? 0), 0) : null);
+      setDailySolvedSeconds(solved ? stageTimes.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0) : null);
     } catch (err) {
       showError((err as Error).message);
     } finally {
@@ -767,9 +688,17 @@ export default function App() {
     setBusyMessage("Preparing daily challenge...");
     try {
       const next = await fetchTodayPuzzle(today);
+      setDailyUnavailableMessage("");
       resetDaily(next);
     } catch (err) {
-      showError((err as Error).message);
+      const message = (err as Error).message || "Daily challenge unavailable.";
+      setDailyChallenge(null);
+      if (message.toLowerCase().includes("currently being generated")) {
+        setDailyUnavailableMessage(message);
+      } else {
+        setDailyUnavailableMessage("Daily challenge unavailable.");
+        showError(message);
+      }
     } finally {
       setLoading(false);
     }
@@ -777,6 +706,11 @@ export default function App() {
 
   async function loadByCode() {
     const code = shareCode.trim();
+    await loadByCodeValue(code);
+  }
+
+  async function loadByCodeValue(rawCode: string) {
+    const code = rawCode.trim();
     if (!code) {
       return;
     }
@@ -784,7 +718,11 @@ export default function App() {
     setBusyMessage("Loading puzzle by code...");
     try {
       const next = await fetchPuzzleByCode(code);
+      setShareCode(code);
       resetLoad(next);
+      if (location.pathname === "/load") {
+        navigate(`/load?code=${encodeURIComponent(code)}`, { replace: true });
+      }
       showSuccess(`Loaded puzzle: ${next.puzzleId}`);
     } catch (err) {
       showError((err as Error).message);
@@ -864,7 +802,7 @@ export default function App() {
 
   function stageSolveSecondsAt(index: number): number {
     const solved = dailyStageSolveSeconds[index];
-    if (solved !== null) {
+    if (isStageSolved(solved)) {
       return solved;
     }
     if (index === dailyActiveStageIndex && dailyActiveStageStartedAtMs !== null) {
@@ -889,7 +827,7 @@ export default function App() {
     setDailyActiveStageIndex(nextIndex);
 
     const nextSolved = dailyStageSolveSeconds[nextIndex] !== null;
-    if (dailyChallengeStarted && !dailyIsSolved && !nextSolved) {
+    if (dailyChallengeStarted && !dailyChallengeFinished && !nextSolved) {
       setDailyActiveStageStartedAtMs(now);
     } else {
       setDailyActiveStageStartedAtMs(null);
@@ -898,7 +836,7 @@ export default function App() {
     setTimeout(() => setDailyTransitionDirection(null), 240);
   }
 
-  function goToNextDailyStageAuto(stageTimes: Array<number | null>) {
+  function goToNextDailyStageAuto(stageTimes: StageOutcome[]) {
     if (!dailyChallenge) {
       return;
     }
@@ -953,8 +891,9 @@ export default function App() {
       setDailyFilledByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solvedSet : value)));
 
       const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value));
-      const solvedAll = nextStageTimes.every((value) => value !== null);
-      const finalTotal = solvedAll ? nextStageTimes.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
+      const solvedAll = nextStageTimes.every((value) => isStageSolved(value));
+      const finishedAll = nextStageTimes.every((value) => value !== null);
+      const finalTotal = solvedAll ? nextStageTimes.reduce<number>((sum, value) => sum + (isStageSolved(value) ? value : 0), 0) : null;
 
       const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
       const nextStageSolutions = dailyChallenge.stages.map((_, index) => {
@@ -983,19 +922,74 @@ export default function App() {
           },
         ].sort((a, b) => a.date.localeCompare(b.date));
         writeJson(DAILY_HISTORY_KEY, nextHistory);
-        const nextStats = deriveStatsFromHistory(nextHistory);
-        saveLocalStats(nextStats);
-        setStats(nextStats);
       }
 
       if (solvedAll && finalTotal !== null) {
         setLastSolveSeconds(finalTotal);
         setDailySolvedSeconds(finalTotal);
         setWinModalOpen(true);
+      } else if (finishedAll) {
+        setLastSolveSeconds(null);
+        setDailySolvedSeconds(null);
+        setActiveDailyResult("Challenge ended with at least one give up. Share result to post your X.");
       } else {
         goToNextDailyStageAuto(nextStageTimes);
       }
     });
+  }
+
+  async function onGiveUpDaily() {
+    if (!dailyPuzzle || !dailyChallenge || dailyStatusLoading) {
+      return;
+    }
+    if (dailyStageSolveSeconds[dailyActiveStageIndex] !== null) {
+      return;
+    }
+
+    const confirmed = window.confirm("Give up on this board? It will be marked as X in your share result.");
+    if (!confirmed) {
+      return;
+    }
+
+    let solutionCells: number[] = [];
+    try {
+      const response = await fetchPuzzleSolution(dailyPuzzle.puzzleId);
+      solutionCells = response.filledCells;
+    } catch (err) {
+      showError((err as Error).message || "Could not reveal solution.");
+      return;
+    }
+
+    const elapsed = stageSolveSecondsAt(dailyActiveStageIndex);
+    setDailyActiveStageStartedAtMs(null);
+    setDailyStageSolveSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? "gave_up" : value)));
+    setDailyStageElapsedBaseSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? elapsed : value)));
+    const solutionSet = new Set(solutionCells);
+    setDailyFilledByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solutionSet : value)));
+    setActiveDailyIssues([]);
+    setActiveDailyResult("❌ Marked as give up for this board. Solution revealed.");
+
+    const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
+    const nextSolutions = dailyChallenge.stages.map((_, index) => (
+      index === dailyActiveStageIndex ? solutionCells : existingProgress?.stageSolutions[index] ?? null
+    ));
+    const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? "gave_up" : value));
+    writeJson(dailyProgressKey(activeDailyDate), {
+      challengeId: dailyChallenge.challengeId,
+      startedAtMs: dailyChallengeStartedAtMs,
+      stageSolveSeconds: nextStageTimes,
+      stageSolutions: nextSolutions,
+    } satisfies LocalDailyProgress);
+
+    const finishedAll = nextStageTimes.every((value) => value !== null);
+    if (finishedAll) {
+      setLastSolveSeconds(null);
+      setDailySolvedSeconds(null);
+      showSuccess("Daily challenge ended. Share to post your result with X.");
+      return;
+    }
+
+    goToNextDailyStageAuto(nextStageTimes);
   }
 
   async function onCheckLoad() {
@@ -1011,6 +1005,20 @@ export default function App() {
       showSuccess("Puzzle code copied to clipboard.");
     } catch {
       showError("Could not copy code to clipboard.");
+    }
+  }
+
+  async function copyCreateLinkToClipboard() {
+    if (!latestCreateCode) {
+      return;
+    }
+    try {
+      const origin = window.location.origin;
+      const url = `${origin}/load?code=${encodeURIComponent(latestCreateCode)}`;
+      await copyTextToClipboard(url);
+      showSuccess("Puzzle link copied to clipboard.");
+    } catch {
+      showError("Could not copy puzzle link.");
     }
   }
 
@@ -1036,16 +1044,29 @@ export default function App() {
   }
 
   async function onShareDailyResult() {
-    if (lastSolveSeconds === null) {
+    if (!dailyChallengeFinished) {
       return;
     }
     const puzzleDate = dailyChallenge?.date ?? today;
     const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "8×8", "10×10"];
-    const stageLines = stageLabels.map((label, index) => `⏱️ ${label}: ${formatSeconds(dailyStageSolveSeconds[index] ?? 0)}`);
+    const stageLines = stageLabels.map((label, index) => {
+      const outcome = dailyStageSolveSeconds[index] ?? null;
+      if (isStageSolved(outcome)) {
+        return `⏱️ ${label}: ${formatDurationAdaptive(outcome)}`;
+      }
+      if (outcome === "gave_up") {
+        return `❌ ${label}: X`;
+      }
+      return `⬜ ${label}: --:--`;
+    });
+    const solvedAll = dailyStageSolveSeconds.every((value) => isStageSolved(value));
+    const solvedTotal = solvedAll
+      ? dailyStageSolveSeconds.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0)
+      : null;
     const shareText = [
       `Evolvle ${puzzleDate}`,
       ...stageLines,
-      `⏱️ Total: ${formatSeconds(lastSolveSeconds)}`,
+      solvedTotal !== null ? `⏱️ Total: ${formatDurationAdaptive(solvedTotal)}` : "❌ Total: X",
     ].join("\n");
 
     setShareResultBusy(true);
@@ -1096,7 +1117,22 @@ export default function App() {
   }
 
   if (loading) {
-    return <div className="page">{busyMessage}</div>;
+    return (
+      <div className="app-shell">
+        <div className="site-bg" aria-hidden="true">
+          <div className="wordle-bg wordle-bg-main" />
+          <div className="wordle-bg wordle-bg-grid" />
+          <div className="wordle-bg wordle-bg-vignette" />
+        </div>
+        <main className="page page-topbar">
+          <section className="feature-page-shell">
+            <div className="feature-card tab-panel">
+              <p className="meta-line">{busyMessage}</p>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
   }
 
   const showFullScreen = location.pathname === "/";
@@ -1117,7 +1153,6 @@ export default function App() {
           onNavigate={goToTab}
           onBrandClick={goHome}
           onOpenRules={() => setRulesModalOpen(true)}
-          onOpenStats={() => setStatsModalOpen(true)}
         />
       )}
 
@@ -1138,6 +1173,7 @@ export default function App() {
             element={
               <DailyPage
                 challenge={dailyChallenge}
+                unavailableMessage={dailyUnavailableMessage}
                 activeStageIndex={dailyActiveStageIndex}
                 filled={dailyFilled}
                 issues={dailyIssues}
@@ -1145,15 +1181,15 @@ export default function App() {
                 stageSolveSeconds={dailyStageSolveSeconds}
                 totalElapsedSeconds={totalElapsedSeconds}
                 totalSolvedSeconds={dailySolvedSeconds}
+                challengeFinished={dailyChallengeFinished}
                 transitionDirection={dailyTransitionDirection}
                 onFilledChange={setActiveDailyFilled}
                 onCheck={() => void onCheckDaily()}
+                onGiveUp={() => void onGiveUpDaily()}
                 onReset={onResetDaily}
                 hasStarted={dailyHasStarted}
                 statusLoading={dailyStatusLoading}
                 onStartTimer={() => void onStartDailyTimer()}
-                onPrevStage={() => transitionToStage(dailyActiveStageIndex - 1, "right")}
-                onNextStage={() => transitionToStage(dailyActiveStageIndex + 1, "left")}
                 onSelectStage={(index) => transitionToStage(index, index < dailyActiveStageIndex ? "right" : "left")}
                 onShareResult={() => void onShareDailyResult()}
                 shareBusy={shareResultBusy}
@@ -1165,9 +1201,9 @@ export default function App() {
             element={
               <CreatePage
                 sandboxRows={sandboxRows}
-                setSandboxRows={setSandboxRows}
+                setSandboxRows={updateSandboxRows}
                 sandboxCols={sandboxCols}
-                setSandboxCols={setSandboxCols}
+                setSandboxCols={updateSandboxCols}
                 sandboxTool={sandboxTool}
                 setSandboxTool={setSandboxTool}
                 sandboxBlocks={sandboxBlocks}
@@ -1179,6 +1215,7 @@ export default function App() {
                 onCreateSandbox={() => void createSandboxPuzzle()}
                 latestCreateCode={latestCreateCode}
                 onCopyCreateCode={() => void copyCreateCodeToClipboard()}
+                onCopyCreateLink={() => void copyCreateLinkToClipboard()}
                 onSandboxCommit={commitSandboxSnapshot}
               />
             }
@@ -1244,120 +1281,16 @@ export default function App() {
         </div>
       )}
 
-      {statsModalOpen && (
-        <div className="modal-overlay" onClick={() => setStatsModalOpen(false)}>
-          <div className="stats-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="modal-title-row">
-              <h3>Your Stats</h3>
-              <button className="modal-close" onClick={() => setStatsModalOpen(false)} aria-label="Close statistics">✕</button>
-            </div>
-            <div className="stats-grid">
-              <div className="stats-tile"><strong>{stats.gamesPlayed}</strong><span>Puzzles Played</span></div>
-              <div className="stats-tile"><strong>{stats.winRate}%</strong><span>Win %</span></div>
-              <div className="stats-tile"><strong>{stats.currentStreak}</strong><span>Current Streak</span></div>
-              <div className="stats-tile"><strong>{stats.maxStreak}</strong><span>Max Streak</span></div>
-            </div>
-            {solveGraph && (
-              <div className="stats-history">
-                <p className="meta-line">Recent solve times (last {recentSolveTimes.length})</p>
-                <div className="time-graph-wrap" onMouseLeave={() => setHoveredPoint(null)}>
-                  <svg className="time-graph" viewBox={`0 0 ${solveGraph.width} ${solveGraph.height}`} role="img" aria-label="Daily solve times chart">
-                    <defs>
-                      <linearGradient id="solveLineGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#8ec0ff" />
-                        <stop offset="100%" stopColor="#4f7df2" />
-                      </linearGradient>
-                    </defs>
-
-                    {solveGraph.yTicks.map((tick) => (
-                      <g key={`y-${tick.value}`}>
-                        <line
-                          x1={solveGraph.paddingLeft}
-                          y1={tick.y}
-                          x2={solveGraph.paddingLeft + solveGraph.plotWidth}
-                          y2={tick.y}
-                          className="time-graph-grid"
-                        />
-                        <text x={solveGraph.paddingLeft - 8} y={tick.y + 4} textAnchor="end" className="time-graph-y-label">
-                          {formatSeconds(tick.value)}
-                        </text>
-                      </g>
-                    ))}
-
-                    <line
-                      x1={solveGraph.paddingLeft}
-                      y1={solveGraph.paddingTop}
-                      x2={solveGraph.paddingLeft}
-                      y2={solveGraph.paddingTop + solveGraph.plotHeight}
-                      className="time-graph-axis"
-                    />
-                    <line
-                      x1={solveGraph.paddingLeft}
-                      y1={solveGraph.paddingTop + solveGraph.plotHeight}
-                      x2={solveGraph.paddingLeft + solveGraph.plotWidth}
-                      y2={solveGraph.paddingTop + solveGraph.plotHeight}
-                      className="time-graph-axis"
-                    />
-
-                    <path d={solveGraph.linePath} className="time-graph-line" />
-
-                    {solveGraph.points.map((point, index) => (
-                      <g key={`${point.puzzleDate}-${index}`}>
-                        <circle
-                          cx={point.x}
-                          cy={point.y}
-                          r="13"
-                          className="time-graph-hit"
-                          onMouseEnter={() => setHoveredPoint(point)}
-                          onFocus={() => setHoveredPoint(point)}
-                          tabIndex={0}
-                          role="button"
-                          aria-label={`${formatLongDate(point.puzzleDate)} solve time ${formatSeconds(point.solveSeconds)}`}
-                        />
-                        <circle cx={point.x} cy={point.y} r="5" className="time-graph-point" />
-                        {(index % solveGraph.labelEvery === 0 || index === solveGraph.points.length - 1) && (
-                          <text x={point.x} y={solveGraph.paddingTop + solveGraph.plotHeight + 18} textAnchor="middle" className="time-graph-x-label">
-                            {formatChartDateLabel(point.puzzleDate)}
-                          </text>
-                        )}
-                      </g>
-                    ))}
-                  </svg>
-
-                  {hoveredPoint && (
-                    <div
-                      className="time-graph-tooltip"
-                      style={{
-                        left: `${clamp((hoveredPoint.x / solveGraph.width) * 100, 14, 86)}%`,
-                        top: `${(hoveredPoint.y / solveGraph.height) * 100}%`,
-                      }}
-                    >
-                      <strong>{formatLongDate(hoveredPoint.puzzleDate)}</strong>
-                      <span>6x6: {formatSeconds(hoveredPoint.stageSolveSeconds?.[0] ?? 0)}</span>
-                      <span>8x8: {formatSeconds(hoveredPoint.stageSolveSeconds?.[1] ?? 0)}</span>
-                      <span>10x10: {formatSeconds(hoveredPoint.stageSolveSeconds?.[2] ?? 0)}</span>
-                      <span>Total: {formatSeconds(hoveredPoint.challengeTotalSeconds ?? hoveredPoint.solveSeconds)}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {!recentSolveTimes.length && <p className="meta-line">Solve a few dailies to build your timing chart.</p>}
-          </div>
-        </div>
-      )}
-
       {winModalOpen && (
         <div className="modal-overlay" onClick={() => setWinModalOpen(false)}>
           <div className="win-modal" onClick={(e) => e.stopPropagation()}>
             <h3>🎉 Daily Challenge Solved!</h3>
             <p>Great work across all three boards.</p>
             <p>
-              Total Time: <strong>{lastSolveSeconds !== null ? formatSeconds(lastSolveSeconds) : "--:--"}</strong>
+              Total Time: <strong>{lastSolveSeconds !== null ? formatDurationAdaptive(lastSolveSeconds) : "--:--"}</strong>
             </p>
             <p>
-              Your Time: <strong>{lastSolveSeconds !== null ? formatSeconds(lastSolveSeconds) : "--:--"}</strong>
+              Your Time: <strong>{lastSolveSeconds !== null ? formatDurationAdaptive(lastSolveSeconds) : "--:--"}</strong>
             </p>
             <div className="actions actions-centered">
               <button onClick={() => void onShareDailyResult()} disabled={shareResultBusy || lastSolveSeconds === null}>

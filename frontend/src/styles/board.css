@@ -19,9 +19,47 @@
   color: #9eb1c7;
 }
 
-.board-scale-host {
+.board-scale-host,
+.create-board-shell {
   width: 100%;
-  overflow-x: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+.board-scale-host,
+.create-board-shell,
+.daily-board-shell .board-scale-host {
+  scrollbar-width: thin;
+  scrollbar-color: #3e5f83 #111d2b;
+}
+
+.board-scale-host::-webkit-scrollbar,
+.create-board-shell::-webkit-scrollbar,
+.daily-board-shell .board-scale-host::-webkit-scrollbar {
+  height: 10px;
+}
+
+.board-scale-host::-webkit-scrollbar-track,
+.create-board-shell::-webkit-scrollbar-track,
+.daily-board-shell .board-scale-host::-webkit-scrollbar-track {
+  background: #111d2b;
+  border-radius: 999px;
+}
+
+.board-scale-host::-webkit-scrollbar-thumb,
+.create-board-shell::-webkit-scrollbar-thumb,
+.daily-board-shell .board-scale-host::-webkit-scrollbar-thumb {
+  background: #3e5f83;
+  border-radius: 999px;
+}
+
+.board-scale-host::-webkit-scrollbar-thumb:hover,
+.create-board-shell::-webkit-scrollbar-thumb:hover,
+.daily-board-shell .board-scale-host::-webkit-scrollbar-thumb:hover {
+  background: #4f759f;
 }
 
 .board-scale-shell {
@@ -45,6 +83,7 @@
   width: max-content;
   position: relative;
   z-index: 2;
+  touch-action: none;
 }
 
 .board-disabled {
@@ -88,6 +127,9 @@
   background: #0d1825;
   padding: 0;
   appearance: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
   transition: box-shadow 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 

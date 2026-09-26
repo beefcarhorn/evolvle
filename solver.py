@@ -260,7 +260,7 @@ class EvolominoCP:
                     used_pq.update(tlist)
                 for (p, q) in used_pq:
                     t[(a, k, p, q)] = model.NewBoolVar(f"t_{a}_{k}_{p}_{q}")
-
+                
                 # (19) exactly one translation per activated block
                 model.Add(sum(t[(a, k, p, q)] for (p, q) in used_pq) == b[(a, k)])
 

@@ -82,3 +82,55 @@ Frontend runs at `http://localhost:5173`.
 
 - The UI now has section navigation (Daily / Create / Load / Friends / Account), puzzle-share code loading, and friend daily comparison.
 - The landing page uses a full-screen CSS animated Evolvle hero background before the daily puzzle panel.
+- Created puzzle codes are now deterministic encoded payloads (not random IDs), so `/load?code=...` links can be shared and loaded without requiring a DB row.
+- Recent-solve stats graph has been removed; daily progress and history are local to the browser.
+
+### Stateless puzzle code pipeline
+
+- `POST /api/puzzle/create-manual` returns a `pz1_...` code that encodes board details (`rows`, `cols`, clues, arrows).
+- `GET /api/puzzle/by-code/<code>` decodes `pz1_...` directly, or deterministically derives a generated puzzle from any other code string.
+- `POST /api/puzzle/check` validates stateless codes without requiring puzzle DB lookup.
+- `POST /api/puzzle/generate` returns `pg1_...` codes that encode generation params (`rows`, `cols`, `minArrows`, `seed`).
+- `GET /api/puzzle/today` is now date-seeded and stateless (no DB daily cache lookup path required).
+
+### File-based daily cache (no DB)
+
+- Daily puzzles are cached as JSON files in `backend/instance/daily_cache/`.
+- `GET /api/puzzle/today` serves from file cache only.
+- If a day is missing, API returns a friendly `503` message and triggers background generation for today + next 2 days.
+- `backend/prewarm_daily.py` prewarms the same file cache for cron usage.
+
+## EC2 deploy on push to `main`
+
+This repo now includes a GitHub Actions workflow for EC2 deploys:
+
+- Workflow: `.github/workflows/deploy-ec2.yml`
+- Deploy script (runs on EC2): `deploy/ec2/deploy.sh`
+- One-time server bootstrap script: `deploy/ec2/bootstrap-ec2.sh`
+- Templates: `deploy/ec2/evolvle-backend.service`, `deploy/ec2/evolvle-nginx.conf`
+
+### 1) Configure GitHub secrets
+
+Set these in GitHub repo settings → Secrets and variables → Actions:
+
+- `EC2_HOST` (public IP/DNS)
+- `EC2_USER` (example `ubuntu`)
+- `EC2_SSH_KEY` (private key contents)
+- `EC2_PORT` (optional, defaults to `22`)
+- `EC2_APP_DIR` (optional, defaults to `$HOME/evolvle`)
+
+### 2) One-time setup on EC2
+
+After cloning repo on EC2, run:
+
+```bash
+cd /path/to/evolvle
+APP_DIR=/path/to/evolvle SERVER_NAME=your-domain.com ./deploy/ec2/bootstrap-ec2.sh
+```
+
+If no domain yet, leave `SERVER_NAME` unset and it will use `_`.
+Optional: set `SERVICE_USER` if the backend service should run as a user other than the current SSH user.
+
+### 3) Auto deploy
+
+Every push/merge into `main` triggers the workflow and runs `deploy/ec2/deploy.sh` remotely.

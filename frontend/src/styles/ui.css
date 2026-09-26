@@ -132,10 +132,8 @@
 }
 
 .daily-stage-nav {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 0.45rem;
+  display: flex;
+  justify-content: center;
   margin: 0.2rem 0 0.35rem;
 }
 
@@ -182,11 +180,21 @@
   background: linear-gradient(145deg, rgba(21, 43, 70, 0.9), rgba(15, 30, 50, 0.9));
 }
 
+.daily-stage-pill-gave-up {
+  border-color: #8f5664;
+  background: linear-gradient(145deg, rgba(56, 25, 36, 0.9), rgba(38, 18, 28, 0.9));
+  color: #f3c7d2;
+}
+
+.daily-stage-pill-gave-up small {
+  color: #f0a6b8;
+}
+
 .daily-stage-board-frame {
   border-radius: 14px;
-  border: 1px solid #2d4767;
-  background: linear-gradient(160deg, rgba(18, 30, 44, 0.95), rgba(11, 19, 29, 0.95));
-  box-shadow: 0 22px 52px rgba(2, 8, 18, 0.52);
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
   transform: translateZ(0) scale(1.01);
   transition: transform 170ms ease;
 }
@@ -513,6 +521,24 @@
 
 .feature-play-card {
   margin-top: 0.85rem;
+}
+
+.feature-page-shell .feature-card,
+.feature-page-shell .feature-play-card {
+  border: 1px solid transparent;
+  background: rgba(8, 13, 21, 0.92);
+}
+
+.load-play-pane h2,
+.load-play-meta {
+  text-align: left;
+}
+
+.load-play-meta code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
 }
 
 .toast {

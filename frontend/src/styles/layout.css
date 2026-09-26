@@ -51,7 +51,25 @@
 
 .top-nav-main-group {
   gap: 0.6rem;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+}
+
+.top-nav-links {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.top-nav-links::-webkit-scrollbar {
+  display: none;
+}
+
+.top-nav-actions {
+  flex: 0 0 auto;
 }
 
 .icon-btn {
@@ -161,6 +179,12 @@
   letter-spacing: 0.04em;
 }
 
+.daily-page-title-spacer {
+  color: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+
 .daily-play-plain {
   background: transparent;
   border: none;
@@ -193,7 +217,18 @@
 }
 
 .create-size-controls {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.4rem;
+  align-items: stretch;
   margin-bottom: 0.45rem;
+}
+
+.create-size-field {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.25rem;
+  max-width: 160px;
 }
 
 .create-size-controls label {
@@ -204,7 +239,8 @@
 }
 
 .create-size-controls input {
-  width: 86px;
+  width: 100%;
+  min-width: 0;
 }
 
 .create-tool-grid {
@@ -309,9 +345,9 @@
 }
 
 .create-board-shell {
-  width: 100vw;
-  margin-left: 50%;
-  transform: translateX(-50%);
+  width: 100%;
+  margin-left: 0;
+  transform: none;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.1rem 0 0.2rem;
@@ -325,6 +361,11 @@
 
 .create-board-center .board-wrap {
   margin: 0 auto;
+}
+
+.create-board-actions {
+  justify-content: center;
+  margin: 0.2rem 0 0.15rem;
 }
 
 .custom-controls label {

@@ -23,9 +23,12 @@ export default function LoadPage(props: Props) {
           <input placeholder="puzzle code" value={props.shareCode} onChange={(e) => props.setShareCode(e.target.value)} />
           <button onClick={props.onLoadByCode}>Load</button>
         </div>
+        <p className="meta-line">Tip: share links like <code>/load?code=...</code> auto-load this page.</p>
         {props.puzzle && (
           <PuzzlePlayPane
             title="Loaded Puzzle"
+            className="load-play-pane"
+            metaClassName="load-play-meta"
             puzzle={props.puzzle}
             filled={props.filled}
             issues={props.issues}

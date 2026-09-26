@@ -26,6 +26,8 @@ type Props = {
   onFilledChange: (next: Set<number>) => void;
   onCheck: () => void;
   onReset: () => void;
+  className?: string;
+  metaClassName?: string;
 };
 
 export default function PuzzlePlayPane({
@@ -37,6 +39,8 @@ export default function PuzzlePlayPane({
   onFilledChange,
   onCheck,
   onReset,
+  className,
+  metaClassName,
 }: Props) {
   const givenSquares = useMemo(() => asSet(puzzle?.givenSquares ?? []), [puzzle]);
   const givenShaded = useMemo(() => asSet(puzzle?.givenShaded ?? []), [puzzle]);
@@ -52,9 +56,9 @@ export default function PuzzlePlayPane({
   }
 
   return (
-    <section className="feature-play-card daily-play">
+    <section className={["feature-play-card", "daily-play", className].filter(Boolean).join(" ")}>
       <h2>{title}</h2>
-      <p className="meta-line">
+      <p className={["meta-line", metaClassName].filter(Boolean).join(" ")}>
         Puzzle: <code>{puzzle.puzzleId}</code> · {puzzle.rows}×{puzzle.cols}
       </p>
       <EvolminoBoard

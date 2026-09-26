@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+import base64
+import hashlib
 import json
 import logging
 from pathlib import Path
-import random
 import sys
 import time
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +23,8 @@ from generate import (  # noqa: E402
 
 
 logger = logging.getLogger("evolmino")
+MANUAL_CODE_PREFIX = "pz1_"
+GENERATED_CODE_PREFIX = "pg1_"
 
 
 @dataclass
@@ -43,9 +47,188 @@ def make_daily_puzzle_id(puzzle_date: str, rows: int, cols: int, min_arrows: int
     return f"daily:{puzzle_date}:{rows}x{cols}:a{min_arrows}"
 
 
-def make_custom_puzzle_id(rows: int, cols: int, min_arrows: int) -> str:
-    token = random.SystemRandom().randrange(10**8, 10**9)
-    return f"custom:{rows}x{cols}:a{min_arrows}:{token}"
+def encode_manual_puzzle_code(
+    *,
+    rows: int,
+    cols: int,
+    given_squares: list[int],
+    given_shaded: list[int],
+    arrow_paths: list[list[int]],
+) -> str:
+    compact = {
+        "r": int(rows),
+        "c": int(cols),
+        "g": [int(x) for x in given_squares],
+        "s": [int(x) for x in given_shaded],
+        "a": [[int(x) for x in path] for path in arrow_paths],
+    }
+    raw = json.dumps(compact, separators=(",", ":")).encode("utf-8")
+    packed = zlib.compress(raw, level=9)
+    token = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
+    return f"{MANUAL_CODE_PREFIX}{token}"
+
+
+def encode_generated_puzzle_code(*, rows: int, cols: int, min_arrows: int, seed: int) -> str:
+    compact = {
+        "r": int(rows),
+        "c": int(cols),
+        "m": max(1, int(min_arrows)),
+        "d": max(1, int(seed)),
+    }
+    raw = json.dumps(compact, separators=(",", ":")).encode("utf-8")
+    packed = zlib.compress(raw, level=9)
+    token = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
+    return f"{GENERATED_CODE_PREFIX}{token}"
+
+
+def decode_generated_puzzle_code(code: str) -> dict | None:
+    if not isinstance(code, str) or not code.startswith(GENERATED_CODE_PREFIX):
+        return None
+
+    token = code[len(GENERATED_CODE_PREFIX):]
+    if not token:
+        return None
+
+    padded = token + ("=" * (-len(token) % 4))
+    try:
+        packed = base64.urlsafe_b64decode(padded.encode("ascii"))
+        raw = zlib.decompress(packed)
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+    if not isinstance(parsed, dict):
+        return None
+
+    try:
+        rows = int(parsed.get("r") or 0)
+        cols = int(parsed.get("c") or 0)
+        min_arrows = int(parsed.get("m") or 0)
+        seed = int(parsed.get("d") or 0)
+    except (TypeError, ValueError):
+        return None
+
+    if rows < 4 or cols < 4 or rows > 64 or cols > 64:
+        return None
+    if min_arrows < 1 or min_arrows > 16:
+        return None
+    if seed < 1:
+        return None
+
+    return {
+        "rows": rows,
+        "cols": cols,
+        "min_arrows": min_arrows,
+        "seed": seed,
+    }
+
+
+def derive_generated_params_from_any_code(code: str) -> dict[str, int]:
+    text = str(code or "").strip()
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    size_options = [6, 8, 10, 12]
+    rows = size_options[digest[0] % len(size_options)]
+    cols = size_options[digest[1] % len(size_options)]
+    min_arrows = 2 + (digest[2] % 4)
+    seed = int.from_bytes(digest[3:11], "big") % (2**31 - 1)
+    if seed <= 0:
+        seed = 1
+    return {
+        "rows": rows,
+        "cols": cols,
+        "min_arrows": min_arrows,
+        "seed": seed,
+    }
+
+
+def resolve_generated_code_params(code: str) -> dict[str, int]:
+    decoded = decode_generated_puzzle_code(code)
+    if decoded is not None:
+        return decoded
+    return derive_generated_params_from_any_code(code)
+
+
+def decode_manual_puzzle_code(code: str) -> dict | None:
+    if not isinstance(code, str) or not code.startswith(MANUAL_CODE_PREFIX):
+        return None
+
+    token = code[len(MANUAL_CODE_PREFIX):]
+    if not token:
+        return None
+
+    padded = token + ("=" * (-len(token) % 4))
+    try:
+        packed = base64.urlsafe_b64decode(padded.encode("ascii"))
+        raw = zlib.decompress(packed)
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+    if not isinstance(parsed, dict):
+        return None
+
+    try:
+        rows = int(parsed.get("r") or 0)
+        cols = int(parsed.get("c") or 0)
+    except (TypeError, ValueError):
+        return None
+
+    if rows < 4 or cols < 4 or rows > 64 or cols > 64:
+        return None
+
+    max_cell = rows * cols
+
+    def _normalize_cells(values: object) -> list[int] | None:
+        if not isinstance(values, list):
+            return None
+        out: set[int] = set()
+        for value in values:
+            try:
+                cell = int(value)
+            except (TypeError, ValueError):
+                return None
+            if cell < 0 or cell >= max_cell:
+                return None
+            out.add(cell)
+        return sorted(out)
+
+    given_squares = _normalize_cells(parsed.get("g", []))
+    given_shaded = _normalize_cells(parsed.get("s", []))
+    if given_squares is None or given_shaded is None:
+        return None
+
+    if set(given_squares) & set(given_shaded):
+        return None
+
+    arrow_paths_raw = parsed.get("a", [])
+    if not isinstance(arrow_paths_raw, list):
+        return None
+    arrow_paths: list[list[int]] = []
+    for raw_path in arrow_paths_raw:
+        if not isinstance(raw_path, list) or len(raw_path) < 2:
+            return None
+        path: list[int] = []
+        for value in raw_path:
+            try:
+                cell = int(value)
+            except (TypeError, ValueError):
+                return None
+            if cell < 0 or cell >= max_cell:
+                return None
+            path.append(cell)
+        arrow_paths.append(path)
+
+    return {
+        "puzzleId": code,
+        "source": "custom",
+        "date": None,
+        "seed": 0,
+        "rows": rows,
+        "cols": cols,
+        "givenSquares": given_squares,
+        "givenShaded": given_shaded,
+        "arrowPaths": arrow_paths,
+    }
 
 
 def generate_puzzle(

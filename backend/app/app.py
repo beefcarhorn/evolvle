@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 import base64
 import json
 import logging
+from pathlib import Path
 import random
 import re
 import secrets
@@ -18,14 +19,18 @@ from sqlalchemy.exc import IntegrityError
 
 from .auth import create_session, destroy_session, require_auth
 from .config import load_settings
+from .daily_cache import ensure_cached_daily_entries, load_cached_daily_entries
 from .evolmino_service import (
     check_submission,
+    decode_manual_puzzle_code,
     deserialize_payload,
     deserialize_solution,
+    encode_manual_puzzle_code,
+    encode_generated_puzzle_code,
     generate_puzzle,
-    make_custom_puzzle_id,
     make_daily_puzzle_id,
     puzzle_to_payload,
+    resolve_generated_code_params,
     seed_for_date,
     serialize_payload,
     serialize_solution,
@@ -43,6 +48,8 @@ def create_app() -> Flask:
     app.config["SECRET_KEY"] = settings.secret_key
     app.config["SQLALCHEMY_DATABASE_URI"] = settings.database_url
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    daily_cache_dir = Path(app.instance_path) / "daily_cache"
+    daily_cache_dir.mkdir(parents=True, exist_ok=True)
 
     CORS(
         app,
@@ -124,6 +131,7 @@ def create_app() -> Flask:
 
     inflight_lock = threading.Lock()
     inflight_events: dict[str, threading.Event] = {}
+    inflight_daily_dates: set[str] = set()
     oauth_state_lock = threading.Lock()
     oauth_states: dict[str, dict[str, str | float]] = {}
 
@@ -393,6 +401,50 @@ def create_app() -> Flask:
     def default_stage_times() -> list[int | None]:
         return [None for _ in daily_stage_specs()]
 
+    def daily_code_puzzles_for_date(puzzle_date: str) -> list[dict] | None:
+        return load_cached_daily_entries(daily_cache_dir, puzzle_date)
+
+    def ensure_daily_cache_background(base_date: str, days_ahead: int = 2) -> None:
+        try:
+            base = date.fromisoformat(base_date)
+        except ValueError:
+            return
+
+        targets = [
+            (base + timedelta(days=offset)).isoformat()
+            for offset in range(max(1, days_ahead + 1))
+        ]
+
+        with inflight_lock:
+            pending = [target for target in targets if target not in inflight_daily_dates]
+            for target in pending:
+                inflight_daily_dates.add(target)
+
+        if not pending:
+            return
+
+        def _worker() -> None:
+            try:
+                for target in pending:
+                    try:
+                        ensure_cached_daily_entries(
+                            daily_cache_dir,
+                            target,
+                            daily_sizes=settings.daily_sizes,
+                            daily_min_arrows=settings.daily_min_arrows,
+                            verify_time_limit=settings.daily_verify_time_limit,
+                        )
+                        logger.info("[daily-cache %s] ready", target)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.info("[daily-cache %s] generation failed: %s", target, exc)
+            finally:
+                with inflight_lock:
+                    for target in pending:
+                        inflight_daily_dates.discard(target)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
     def load_stage_times(raw: str | None) -> list[int | None]:
         default = default_stage_times()
         if not raw:
@@ -592,6 +644,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/register")
     def register():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
@@ -620,6 +673,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/login")
     def login():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
@@ -644,6 +698,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/email/start")
     def email_start():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         if not email or "@" not in email:
@@ -678,6 +733,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/email/create-password")
     def email_create_password():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
@@ -722,6 +778,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/oauth/login")
     def oauth_login():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         provider = str(payload.get("provider", "")).strip().lower()
         email = str(payload.get("email", "")).strip().lower()
@@ -747,6 +804,7 @@ def create_app() -> Flask:
 
     @app.get("/api/auth/oauth/<provider>/start")
     def oauth_start(provider: str):
+        return {"error": "account/auth endpoints removed"}, 410
         provider = provider.strip().lower()
         if provider != "google":
             return redirect(frontend_oauth_error_url("Unsupported OAuth provider."))
@@ -810,6 +868,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/resend-verification")
     def resend_verification():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         user = User.query.filter_by(email=email).first()
@@ -824,6 +883,7 @@ def create_app() -> Flask:
 
     @app.post("/api/auth/verify-email")
     def verify_email():
+        return {"error": "account/auth endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         email = str(payload.get("email", "")).strip().lower()
         code = str(payload.get("code", "")).strip()
@@ -863,12 +923,14 @@ def create_app() -> Flask:
     @app.post("/api/auth/logout")
     @require_auth
     def logout():
+        return {"error": "account/auth endpoints removed"}, 410
         destroy_session(g.auth_token)
         return {"ok": True}
 
     @app.get("/api/me")
     @require_auth
     def me():
+        return {"error": "account/profile endpoints removed"}, 410
         stats = UserStats.query.filter_by(user_id=g.current_user.id).first()
         return {
             "user": serialize_user(g.current_user),
@@ -878,11 +940,13 @@ def create_app() -> Flask:
     @app.post("/api/me/username-suggest")
     @require_auth
     def me_username_suggest():
+        return {"error": "account/profile endpoints removed"}, 410
         return {"username": _make_unique_dummy_username()}
 
     @app.post("/api/me/profile")
     @require_auth
     def me_profile_update():
+        return {"error": "account/profile endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         has_username = "username" in payload
         has_profile = "profileImageData" in payload
@@ -929,28 +993,15 @@ def create_app() -> Flask:
     @app.get("/api/puzzle/today")
     def puzzle_today():
         puzzle_date = request.args.get("date") or date.today().isoformat()
-        t0 = time.perf_counter()
-        records = get_or_create_daily_records(puzzle_date)
-        stage_specs = daily_stage_specs()
-        stages = []
-        for index, record in enumerate(records):
-            payload = deserialize_payload(record.payload_json)
-            spec = stage_specs[index]
-            stages.append(
-                {
-                    **payload,
-                    "stageIndex": index,
-                    "stageLabel": f"{spec['rows']}×{spec['cols']}",
-                }
-            )
-        logger.info(
-            "[daily %s] served in %.2fs (%s)",
-            puzzle_date,
-            time.perf_counter() - t0,
-            ", ".join(record.puzzle_id for record in records),
-        )
+        entries = daily_code_puzzles_for_date(puzzle_date)
+        if entries is None:
+            ensure_daily_cache_background(puzzle_date, days_ahead=2)
+            return {"error": "Daily puzzle is currently being generated, come back soon!"}, 503
+
         if puzzle_date == date.today().isoformat():
-            prewarm_future_days_async(puzzle_date, days_ahead=2)
+            ensure_daily_cache_background(puzzle_date, days_ahead=2)
+
+        stages = [entry["payload"] for entry in entries]
         return {
             "date": puzzle_date,
             "challengeId": f"daily:{puzzle_date}:triple",
@@ -959,10 +1010,49 @@ def create_app() -> Flask:
 
     @app.get("/api/puzzle/by-code/<code>")
     def puzzle_by_code(code: str):
+        decoded = decode_manual_puzzle_code(code)
+        if decoded is not None:
+            return decoded
+
+        params = resolve_generated_code_params(code)
+        puzzle = generate_puzzle(
+            puzzle_date=None,
+            rows=params["rows"],
+            cols=params["cols"],
+            min_arrows=params["min_arrows"],
+            verify_time_limit=settings.daily_verify_time_limit,
+            seed=params["seed"],
+            log_prefix=f"[code {code}]",
+        )
+        return puzzle_to_payload(puzzle, puzzle_id=code, source="custom")
+
+    @app.get("/api/puzzle/solution/<code>")
+    def puzzle_solution(code: str):
         record = db.session.get(PuzzleRecord, code)
-        if record is None:
-            return {"error": "puzzle code not found"}, 404
-        return deserialize_payload(record.payload_json)
+        if record is not None:
+            return {
+                "puzzleId": record.puzzle_id,
+                "filledCells": sorted(deserialize_solution(record.solution_json)),
+            }
+
+        decoded = decode_manual_puzzle_code(code)
+        if decoded is not None:
+            return {"error": "manual encoded puzzles do not include stored solutions"}, 404
+
+        params = resolve_generated_code_params(code)
+        puzzle = generate_puzzle(
+            puzzle_date=None,
+            rows=params["rows"],
+            cols=params["cols"],
+            min_arrows=params["min_arrows"],
+            verify_time_limit=settings.daily_verify_time_limit,
+            seed=params["seed"],
+            log_prefix=f"[solution {code}]",
+        )
+        return {
+            "puzzleId": code,
+            "filledCells": sorted(puzzle.solution_cells),
+        }
 
     @app.post("/api/puzzle/generate")
     def puzzle_generate():
@@ -989,7 +1079,7 @@ def create_app() -> Flask:
             return {"error": "minArrows must be >= 1."}, 400
 
         seed = random.SystemRandom().randrange(2**31)
-        puzzle_id = make_custom_puzzle_id(rows, cols, min_arrows)
+        puzzle_id = encode_generated_puzzle_code(rows=rows, cols=cols, min_arrows=min_arrows, seed=seed)
         logger.info("[custom %s] requested rows=%s cols=%s min_arrows=%s", puzzle_id, rows, cols, min_arrows)
         puzzle = generate_puzzle(
             puzzle_date=None,
@@ -1000,22 +1090,7 @@ def create_app() -> Flask:
             seed=seed,
             log_prefix=f"[custom {puzzle_id}]",
         )
-        out_payload = puzzle_to_payload(puzzle, puzzle_id=puzzle_id, source="custom")
-        record = PuzzleRecord(
-            puzzle_id=puzzle_id,
-            kind="custom",
-            puzzle_date=None,
-            rows=rows,
-            cols=cols,
-            min_arrows=min_arrows,
-            seed=puzzle.seed,
-            payload_json=serialize_payload(out_payload),
-            solution_json=serialize_solution(puzzle.solution_cells),
-        )
-        db.session.add(record)
-        db.session.commit()
-        logger.info("[custom %s] generated and stored", puzzle_id)
-        return out_payload
+        return puzzle_to_payload(puzzle, puzzle_id=puzzle_id, source="custom")
 
     @app.post("/api/puzzle/create-manual")
     def puzzle_create_manual():
@@ -1044,7 +1119,13 @@ def create_app() -> Flask:
                 return {"error": "arrow path contains out-of-bounds cell."}, 400
             arrow_paths.append(path)
 
-        puzzle_id = make_custom_puzzle_id(rows, cols, max(1, len(arrow_paths)))
+        puzzle_id = encode_manual_puzzle_code(
+            rows=rows,
+            cols=cols,
+            given_squares=given_squares,
+            given_shaded=given_shaded,
+            arrow_paths=arrow_paths,
+        )
         out_payload = {
             "puzzleId": puzzle_id,
             "source": "custom",
@@ -1057,22 +1138,10 @@ def create_app() -> Flask:
             "arrowPaths": arrow_paths,
         }
 
-        stored_solution = set(solution_cells) if has_solution else set()
+        if has_solution and solution_cells:
+            logger.info("[manual %s] client sent solution cells but manual codes are now stateless", puzzle_id)
 
-        record = PuzzleRecord(
-            puzzle_id=puzzle_id,
-            kind="manual",
-            puzzle_date=None,
-            rows=rows,
-            cols=cols,
-            min_arrows=max(1, len(arrow_paths)),
-            seed=0,
-            payload_json=serialize_payload(out_payload),
-            solution_json=serialize_solution(stored_solution),
-        )
-        db.session.add(record)
-        db.session.commit()
-        logger.info("[manual %s] stored authored puzzle rows=%s cols=%s arrows=%s", puzzle_id, rows, cols, len(arrow_paths))
+        logger.info("[manual %s] encoded authored puzzle rows=%s cols=%s arrows=%s (stateless)", puzzle_id, rows, cols, len(arrow_paths))
         return out_payload
 
     @app.post("/api/puzzle/check")
@@ -1082,21 +1151,60 @@ def create_app() -> Flask:
         filled_cells = [int(x) for x in payload.get("filledCells", [])]
 
         record = None
-        if puzzle_id:
+        code_driven = bool(puzzle_id) and (
+            puzzle_id.startswith("pz1_")
+            or puzzle_id.startswith("pg1_")
+            or ":" not in puzzle_id
+        )
+        decoded_payload = decode_manual_puzzle_code(puzzle_id) if code_driven else None
+        generated_payload: dict | None = None
+        generated_solution_cells: set[int] = set()
+        if code_driven and decoded_payload is None and puzzle_id:
+            params = resolve_generated_code_params(puzzle_id)
+            code_puzzle = generate_puzzle(
+                puzzle_date=None,
+                rows=params["rows"],
+                cols=params["cols"],
+                min_arrows=params["min_arrows"],
+                verify_time_limit=settings.daily_verify_time_limit,
+                seed=params["seed"],
+                log_prefix=f"[check {puzzle_id}]",
+            )
+            generated_payload = puzzle_to_payload(code_puzzle, puzzle_id=puzzle_id, source="custom")
+            generated_solution_cells = set(code_puzzle.solution_cells)
+
+        if puzzle_id and decoded_payload is None and generated_payload is None:
             record = db.session.get(PuzzleRecord, puzzle_id)
-        if record is None:
+
+        if record is None and decoded_payload is None and generated_payload is None:
             # fallback for older clients that only send date
             puzzle_date = str(payload.get("date") or date.today().isoformat())
-            fallback_records = get_or_create_daily_records(puzzle_date)
-            record = fallback_records[min(1, len(fallback_records) - 1)] if fallback_records else None
+            fallback_stages = daily_code_puzzles_for_date(puzzle_date)
+            if fallback_stages is None:
+                ensure_daily_cache_background(puzzle_date, days_ahead=2)
+                return {"error": "Daily puzzle is currently being generated, come back soon!"}, 503
+            if fallback_stages:
+                generated_payload = fallback_stages[min(1, len(fallback_stages) - 1)]["payload"]
+                generated_solution_cells = fallback_stages[min(1, len(fallback_stages) - 1)]["solution"]
 
-        if record is None:
+        if record is None and decoded_payload is None and generated_payload is None:
             return {"error": "puzzle not found"}, 404
 
-        solution_cells = deserialize_solution(record.solution_json)
-        uses_rule_only_validation = record.kind in {"custom", "manual"}
+        if record is not None:
+            puzzle_payload = deserialize_payload(record.payload_json)
+            solution_cells = deserialize_solution(record.solution_json)
+            uses_rule_only_validation = record.kind in {"custom", "manual"}
+        elif generated_payload is not None:
+            puzzle_payload = generated_payload
+            solution_cells = generated_solution_cells
+            uses_rule_only_validation = False
+        else:
+            puzzle_payload = decoded_payload
+            solution_cells = set()
+            uses_rule_only_validation = True
+
         result = check_submission(
-            deserialize_payload(record.payload_json),
+            puzzle_payload,
             None if uses_rule_only_validation else solution_cells,
             filled_cells,
         )
@@ -1105,6 +1213,7 @@ def create_app() -> Flask:
     @app.post("/api/puzzle/submit")
     @require_auth
     def puzzle_submit():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         puzzle_id = str(payload.get("puzzleId") or "").strip()
         requested_date = str(payload.get("date") or date.today().isoformat())
@@ -1174,6 +1283,7 @@ def create_app() -> Flask:
     @app.post("/api/puzzle/start")
     @require_auth
     def puzzle_start():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         puzzle_id = str(payload.get("puzzleId") or "").strip()
         if not puzzle_id:
@@ -1201,6 +1311,7 @@ def create_app() -> Flask:
     @app.get("/api/puzzle/start-status")
     @require_auth
     def puzzle_start_status():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         puzzle_id = str(request.args.get("puzzleId") or "").strip()
         if not puzzle_id:
             return {"error": "puzzleId is required"}, 400
@@ -1219,6 +1330,7 @@ def create_app() -> Flask:
     @app.get("/api/puzzle/daily-progress")
     @require_auth
     def puzzle_daily_progress():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         puzzle_date = request.args.get("date") or date.today().isoformat()
         records = get_or_create_daily_records(puzzle_date)
 
@@ -1253,6 +1365,7 @@ def create_app() -> Flask:
     @app.post("/api/puzzle/daily/start")
     @require_auth
     def puzzle_daily_start():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         puzzle_date = str(payload.get("date") or date.today().isoformat())
         records = get_or_create_daily_records(puzzle_date)
@@ -1288,6 +1401,7 @@ def create_app() -> Flask:
     @app.post("/api/puzzle/daily/complete-stage")
     @require_auth
     def puzzle_daily_complete_stage():
+        return {"error": "server-side stats/progress endpoints removed"}, 410
         payload = request.get_json(silent=True) or {}
         puzzle_date = str(payload.get("date") or date.today().isoformat())
         stage_index = int(payload.get("stageIndex") or 0)

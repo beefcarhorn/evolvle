@@ -34,18 +34,7 @@ export type CheckResponse = {
   issues: ValidationIssue[];
 };
 
-export type Stats = {
-  gamesPlayed: number;
-  gamesWon: number;
-  currentStreak: number;
-  maxStreak: number;
-  winRate: number;
-  avgSolveSeconds: number | null;
-  lastPlayedDate: string | null;
-  recentSolveTimes: Array<{
-    puzzleDate: string;
-    solveSeconds: number;
-    challengeTotalSeconds?: number;
-    stageSolveSeconds?: Array<number | null> | null;
-  }>;
+export type PuzzleSolutionPayload = {
+  puzzleId: string;
+  filledCells: number[];
 };
