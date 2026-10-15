@@ -5,6 +5,7 @@ via a no-good constraint on x, to check solution uniqueness during carving.
 """
 
 from __future__ import annotations
+import os
 import enum
 import math
 from ortools.sat.python import cp_model
@@ -15,12 +16,13 @@ from ortools.sat.python import cp_model
 # same on every machine. The wall-clock limit is only a backstop against hangs.
 WALL_CLOCK_BACKSTOP_FACTOR = 10.0
 
+DEFAULT_WORKERS = int(os.environ.get("EVOLMINO_SOLVER_WORKERS", "2"))
 
-def _new_solver(time_limit: float, num_workers: int = 8) -> cp_model.CpSolver:
+def _new_solver(time_limit: float, num_workers: int | None = None) -> cp_model.CpSolver:
     solver = cp_model.CpSolver()
     solver.parameters.max_deterministic_time = time_limit
     solver.parameters.max_time_in_seconds = time_limit * WALL_CLOCK_BACKSTOP_FACTOR
-    solver.parameters.num_search_workers = num_workers
+    solver.parameters.num_workers = num_workers or DEFAULT_WORKERS
     return solver
 
 
@@ -409,7 +411,7 @@ class UniquenessChecker:
         -> INFEASIBLE.
     """
 
-    def __init__(self, cp: EvolominoCP, reference: list[int], num_workers: int = 8):
+    def __init__(self, cp: EvolominoCP, reference: list[int], num_workers: int | None = None):
         self.reference = list(reference)
         self.num_workers = num_workers
         model, x = cp.build_model(None, compact=True)
