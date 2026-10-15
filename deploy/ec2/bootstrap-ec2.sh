@@ -6,6 +6,8 @@ WEB_ROOT="${WEB_ROOT:-/var/www/evolvle}"
 SERVER_NAME="${SERVER_NAME:-_}"
 SERVICE_USER="${SERVICE_USER:-$USER}"
 
+export DEBIAN_FRONTEND=noninteractive
+
 if [ ! -d "$APP_DIR" ]; then
   echo "APP_DIR does not exist: $APP_DIR" >&2
   exit 1
@@ -18,6 +20,14 @@ echo "[bootstrap] service user: $SERVICE_USER"
 
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip nginx nodejs npm rsync curl
+
+# Some distros ship the venv support in a version-specific package (e.g. python3.14-venv)
+PY_MM="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+tmp_venv="$(mktemp -d)"
+if ! python3 -m venv "$tmp_venv/test" >/dev/null 2>&1; then
+  sudo apt-get install -y "python${PY_MM}-venv"
+fi
+rm -rf "$tmp_venv"
 
 sudo mkdir -p "$WEB_ROOT"
 sudo chown -R "$USER":"$USER" "$WEB_ROOT"
