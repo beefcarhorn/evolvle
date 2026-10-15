@@ -13,11 +13,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
@@ -34,7 +32,9 @@ jobs:
             fi
 
             cd "$APP_DIR"
+            git config --global --add safe.directory "$APP_DIR"
             git fetch origin main
             git reset --hard origin/main
+            git clean -fd
             chmod +x deploy/ec2/deploy.sh
             ./deploy/ec2/deploy.sh

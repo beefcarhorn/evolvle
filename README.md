@@ -9,7 +9,7 @@ Override it with: `--solution-out outputs/my_solution.txt`
 
 This repo now includes a full starter framework for a Wordle-style daily Evolvle website:
 
-- `backend/` Flask API, auth/session, SQLite stats database, daily puzzle/check endpoints.
+- `backend/` Flask API with stateless puzzle endpoints and persisted JSON daily cache.
 - `frontend/` React + TypeScript app with an interactive board and check-answer flow.
 
 ### Backend setup
@@ -32,7 +32,7 @@ cd backend
 python prewarm_daily.py --days 3
 ```
 
-This generates/stores today + the next N-1 days if missing.
+This generates/stores today + the next N-1 days in the persisted daily cache file.
 Each daily now prewarms three challenge boards: `6x6`, `8x8`, and `10x10`.
 
 You can also run the included cron helper script:
@@ -61,22 +61,17 @@ Frontend runs at `http://localhost:5173`.
 
 ### Key API endpoints
 
-- `GET /api/puzzle/today` daily puzzle payload (generated once, then served from DB cache)
+- `GET /api/puzzle/today` daily puzzle payload (served from persisted JSON cache)
 - `GET /api/puzzle/by-code/<code>` load a stored puzzle by share code
 - `POST /api/puzzle/generate` generate/store a custom random puzzle (`size` or `rows`+`cols`, `minArrows`)
 - `POST /api/puzzle/check` validates current filled-cell submission (`puzzleId` + `filledCells`)
-- `POST /api/auth/register` / `POST /api/auth/login`
-- `POST /api/auth/resend-verification` / `POST /api/auth/verify-email`
-- `GET /api/me` returns user + stats
-- `POST /api/puzzle/submit` records an authenticated attempt and updates stats
-- `POST /api/friends/add`, `GET /api/friends/list`, `GET /api/friends/daily?date=YYYY-MM-DD`
 
 ### Notes
 
 - The backend reuses generator/solver flow from your existing Python code to produce and validate daily puzzles.
 - Backend logs generation/cache events in the terminal (cache hit/miss, generation timing, carve timing).
 - On today's request, backend asynchronously prewarms the next couple daily puzzles if missing.
-- DB defaults to SQLite for local use (`backend/evolmino.db`); can swap to Postgres later via `DATABASE_URL`.
+- No database is required for puzzle serving/checking in the current backend.
 
 ### Frontend notes
 
@@ -95,10 +90,11 @@ Frontend runs at `http://localhost:5173`.
 
 ### File-based daily cache (no DB)
 
-- Daily puzzles are cached as JSON files in `backend/instance/daily_cache/`.
-- `GET /api/puzzle/today` serves from file cache only.
-- If a day is missing, API returns a friendly `503` message and triggers background generation for today + next 2 days.
-- `backend/prewarm_daily.py` prewarms the same file cache for cron usage.
+- Daily puzzles are cached in one persisted JSON file at `backend/instance/daily_cache/daily_cache.json` by default.
+- Set `DAILY_CACHE_PATH` to store this file elsewhere (recommended for EC2 if you want a custom EBS-backed path).
+- `GET /api/puzzle/today` serves from this JSON cache only.
+- If a requested day is missing, API returns a friendly `503` message and triggers background generation for that day + next 2 days.
+- `backend/prewarm_daily.py` prewarms/refreshes the same JSON cache for cron usage.
 
 ## EC2 deploy on push to `main`
 
@@ -119,6 +115,19 @@ Set these in GitHub repo settings → Secrets and variables → Actions:
 - `EC2_PORT` (optional, defaults to `22`)
 - `EC2_APP_DIR` (optional, defaults to `$HOME/evolvle`)
 
+### 1b) Configure git access on EC2
+
+The deploy workflow SSHes into EC2 and runs `git fetch origin main`, so EC2 must be able to read your GitHub repo.
+
+- For a private repo, add an SSH deploy key on EC2 and attach the public key as a GitHub deploy key.
+- For a public repo, unauthenticated clone/fetch is sufficient.
+- Confirm on EC2 that this works from your app dir:
+
+```bash
+cd /path/to/evolvle
+git fetch origin main
+```
+
 ### 2) One-time setup on EC2
 
 After cloning repo on EC2, run:
@@ -131,6 +140,39 @@ APP_DIR=/path/to/evolvle SERVER_NAME=your-domain.com ./deploy/ec2/bootstrap-ec2.
 If no domain yet, leave `SERVER_NAME` unset and it will use `_`.
 Optional: set `SERVICE_USER` if the backend service should run as a user other than the current SSH user.
 
+Then create production backend env values before first deploy:
+
+```bash
+cd /path/to/evolvle/backend
+cp .env.example .env
+# edit .env with production values
+```
+
+At minimum set:
+
+- `EVOLMINO_SECRET_KEY` to a strong random string
+- `CORS_ORIGIN` to your production frontend origin
+- `DAILY_CACHE_PATH` to a persistent path (for example on your EC2 EBS volume)
+
+Example:
+
+```bash
+DAILY_CACHE_PATH=/path/to/evolvle/backend/instance/daily_cache/daily_cache.json
+```
+
+Optional: run one manual deploy on EC2 to validate service permissions:
+
+```bash
+cd /path/to/evolvle
+./deploy/ec2/deploy.sh
+```
+
 ### 3) Auto deploy
 
-Every push/merge into `main` triggers the workflow and runs `deploy/ec2/deploy.sh` remotely.
+Every push/merge into `main` triggers `.github/workflows/deploy-ec2.yml`, which SSHes to EC2 and runs `deploy/ec2/deploy.sh`.
+
+Deployment now fails fast if:
+
+- `backend/.env` is missing
+- backend health check fails at `http://127.0.0.1:8000/api/health`
+- nginx proxy health check fails at `http://127.0.0.1/api/health`

@@ -115,7 +115,7 @@ export default function DailyPage(props: Props) {
 
         <div className="timer-row timer-row-readonly">
           <span className="timer-label">Total Time</span>
-          <span className="timer-value">{formatDurationAdaptive(props.totalSolvedSeconds ?? props.totalElapsedSeconds)}</span>
+          <span className="timer-value">{formatDurationAdaptive(props.totalElapsedSeconds)}</span>
         </div>
 
         <div className={boardLocked ? "daily-board-shell daily-board-shell-locked" : "daily-board-shell"}>

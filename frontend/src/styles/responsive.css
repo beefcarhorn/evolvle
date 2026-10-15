@@ -91,10 +91,11 @@
   }
 
   .toast {
-    left: 0.8rem;
-    right: 0.8rem;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
     bottom: 0.8rem;
-    max-width: none;
-    min-width: 0;
+    max-width: min(420px, calc(100vw - 1.6rem));
+    min-width: min(220px, calc(100vw - 1.6rem));
   }
 }

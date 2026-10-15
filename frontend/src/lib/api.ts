@@ -52,7 +52,10 @@ export function fetchTodayPuzzle(date?: string): Promise<DailyChallengePayload> 
 }
 
 export function fetchPuzzleByCode(code: string): Promise<PuzzlePayload> {
-  return request<PuzzlePayload>(`/api/puzzle/by-code/${encodeURIComponent(code)}`);
+  return request<PuzzlePayload>("/api/puzzle/by-code", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
 }
 
 export function fetchPuzzleSolution(code: string): Promise<PuzzleSolutionPayload> {

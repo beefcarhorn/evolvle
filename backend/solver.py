@@ -10,6 +10,20 @@ import math
 from ortools.sat.python import cp_model
 
 
+# Time limits are applied as CP-SAT deterministic time (work units that don't
+# depend on CPU speed or load), so whether a check finishes in budget is the
+# same on every machine. The wall-clock limit is only a backstop against hangs.
+WALL_CLOCK_BACKSTOP_FACTOR = 10.0
+
+
+def _new_solver(time_limit: float, num_workers: int = 8) -> cp_model.CpSolver:
+    solver = cp_model.CpSolver()
+    solver.parameters.max_deterministic_time = time_limit
+    solver.parameters.max_time_in_seconds = time_limit * WALL_CLOCK_BACKSTOP_FACTOR
+    solver.parameters.num_search_workers = num_workers
+    return solver
+
+
 class SolveStatus(enum.Enum):
     FEASIBLE = "feasible"       # a solution was found
     INFEASIBLE = "infeasible"   # proven no solution exists
@@ -100,11 +114,15 @@ class EvolominoCP:
         return out
 
     # ------------------------------------------------------------------
-    def build_model(self, given: dict[int, int] | None = None):
+    def build_model(self, given: dict[int, int] | None = None, compact: bool = False):
         """
         Build the CP-SAT model. `given` maps cell index -> 0/1 for clued cells
         (fixes x_i). Cells not in `given` are free variables.
         Returns (model, x_vars).
+
+        compact=True swaps in smaller encodings of (7)-(8) and (19)-(21) with
+        the same set of feasible x assignments (see the comments at each).
+        compact=False is the paper's encoding verbatim.
         """
         model = cp_model.CpModel()
         M = self.size
@@ -186,6 +204,17 @@ class EvolominoCP:
             if r < self.m - 1:
                 neighbor_ids.append(i + self.n)
             for j in neighbor_ids:
+                if compact:
+                    # By (1) a square is in exactly one block, so "i in block B
+                    # and j a square => j in B" forbids the same pairs as the
+                    # pairwise form, with one constraint per block instead of per pair.
+                    for (a1, k1, yv1) in all_y_at[i]:
+                        yj = y.get((a1, k1, j))
+                        if yj is None:
+                            model.Add(yv1 + x[j] <= 1)
+                        else:
+                            model.Add(yv1 + x[j] - yj <= 1)
+                    continue
                 for (a1, k1, yv1) in all_y_at[i]:
                     for (a2, k2, yv2) in all_y_at[j]:
                         if a1 == a2 and k1 == k2:
@@ -245,19 +274,21 @@ class EvolominoCP:
                     model.Add(inflow - outflow == y[(a, k, i)] - F[(a, k, i)])
 
         # -- evolution (translation) constraints 19-21 --
+        if compact:
+            self._add_compact_translation_constraints(model, y, b)
+            return model, x
         t = {}
         for a, path in enumerate(self.arrow_paths):
             Ka = self.K[a]
             region = self.C[a]
+            # gather all admissible (p,q) usable from any cell in region for this arrow
+            used_pq = set()
+            pq_from_cell = {}
+            for i in region:
+                tlist = self.admissible_translations_from(a, i)
+                pq_from_cell[i] = [(p, q, self._shift(i, p, q)) for (p, q) in tlist]
+                used_pq.update(tlist)
             for k in range(2, Ka + 1):
-                trans_here = self.admissible_translations_from  # helper alias
-                # gather all admissible (p,q) usable from any cell in region for this arrow
-                used_pq = set()
-                pq_from_cell = {}
-                for i in region:
-                    tlist = self.admissible_translations_from(a, i)
-                    pq_from_cell[i] = tlist
-                    used_pq.update(tlist)
                 for (p, q) in used_pq:
                     t[(a, k, p, q)] = model.NewBoolVar(f"t_{a}_{k}_{p}_{q}")
                 
@@ -269,24 +300,62 @@ class EvolominoCP:
                     tlist = pq_from_cell[i]
                     if tlist:
                         model.Add(
-                            sum(t[(a, k, p, q)] for (p, q) in tlist)
+                            sum(t[(a, k, p, q)] for (p, q, _) in tlist)
                             >= y[(a, k - 1, i)] + b[(a, k)] - 1
                         )
-                    for (p, q) in tlist:
-                        j = self._shift(i, p, q)
-                        if j is None or j not in self.C[a]:
-                            continue
+                    for (p, q, j) in tlist:
                         model.Add(y[(a, k, j)] >= y[(a, k - 1, i)] - (1 - t[(a, k, p, q)]))
 
         return model, x
+
+    def _add_compact_translation_constraints(self, model, y, b):
+        """
+        Same meaning as (19)-(21): when block k is active, there is one
+        translation (p,q) with |p|+|q| > 1 that moves every cell of block k-1
+        to a cell of C_a that is in block k. Instead of a variable per (p,q),
+        pick a row shift tr[p] and column shift tc[q] (one each), and route the
+        shift through an intermediate grid z (block k-1 moved by rows only):
+            y[k-1,(r,c)] & tr[p]  =>  z[(r+p,c)]           (r+p must be on board)
+            z[(r,c)]     & tc[q]  =>  y[k,(r,c+q)]         ((r,c+q) must be in C_a)
+        Any solution of (19)-(21) extends to this by setting z to exactly the
+        row-shifted block; conversely any solution here has z covering that
+        row-shifted block, so the combined shift satisfies (19)-(21).
+        Translation only -- no rotation or reflection is representable.
+        """
+        m, n = self.m, self.n
+        for a in range(self.num_arrows):
+            region = self.C[a]
+            for k in range(2, self.K[a] + 1):
+                tr = {p: model.NewBoolVar(f"tr_{a}_{k}_{p}") for p in range(-(m - 1), m)}
+                tc = {q: model.NewBoolVar(f"tc_{a}_{k}_{q}") for q in range(-(n - 1), n)}
+                model.Add(sum(tr.values()) == b[(a, k)])
+                model.Add(sum(tc.values()) == b[(a, k)])
+                for p, q in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+                    if p in tr and q in tc:
+                        model.AddBoolOr([tr[p].Not(), tc[q].Not()])
+                z = [model.NewBoolVar(f"z_{a}_{k}_{g}") for g in range(self.size)]
+                for i in region:
+                    r, c = divmod(i, n)
+                    prev = y[(a, k - 1, i)]
+                    for p, trp in tr.items():
+                        if 0 <= r + p < m:
+                            model.AddBoolOr([prev.Not(), trp.Not(), z[(r + p) * n + c]])
+                        else:
+                            model.AddBoolOr([prev.Not(), trp.Not()])
+                for g in range(self.size):
+                    r, c = divmod(g, n)
+                    for q, tcq in tc.items():
+                        target = r * n + c + q if 0 <= c + q < n else None
+                        if target is not None and target in region:
+                            model.AddBoolOr([z[g].Not(), tcq.Not(), y[(a, k, target)]])
+                        else:
+                            model.AddBoolOr([z[g].Not(), tcq.Not()])
 
     # ------------------------------------------------------------------
     def solve(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
         """Returns (SolveStatus, x_values_or_None)."""
         model, x = self.build_model(given)
-        solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = time_limit
-        solver.parameters.num_search_workers = 8
+        solver = _new_solver(time_limit)
         status = solver.Solve(model)
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return SolveStatus.FEASIBLE, [solver.Value(xi) for xi in x]
@@ -316,12 +385,75 @@ class EvolominoCP:
             diff_terms.append(d)
         model.Add(sum(diff_terms) >= 1)
 
-        solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = time_limit
-        solver.parameters.num_search_workers = 8
+        solver = _new_solver(time_limit)
         status = solver.Solve(model)
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return SolveStatus.FEASIBLE
         if status == cp_model.INFEASIBLE:
+            return SolveStatus.INFEASIBLE
+        return SolveStatus.UNKNOWN
+
+
+class UniquenessChecker:
+    """
+    Repeated "is there a solution other than `reference` under these clues?"
+    queries against one board. The rules model is built once; each query
+    clones it and pins the clued x variables, so the solved model is the
+    same as building from scratch with those clues.
+
+    Two exact shortcuts skip the solver entirely:
+      - A previously found alternate solution that agrees with every clue in
+        the query is itself a second solution -> FEASIBLE.
+      - If a clue set U was proven unique and the query's clues contain U
+        (all with reference values), adding clues can't add solutions
+        -> INFEASIBLE.
+    """
+
+    def __init__(self, cp: EvolominoCP, reference: list[int], num_workers: int = 8):
+        self.reference = list(reference)
+        self.num_workers = num_workers
+        model, x = cp.build_model(None, compact=True)
+        diff_terms = []
+        for i in range(cp.size):
+            d = model.NewBoolVar(f"diff_{i}")
+            # d == 1 implies x[i] != reference[i]
+            model.Add(x[i] == 1 - self.reference[i]).OnlyEnforceIf(d)
+            diff_terms.append(d)
+        model.Add(sum(diff_terms) >= 1)
+        self._model = model
+        self._x = x
+        self._witnesses: list[list[int]] = []
+        self._unique_clue_sets: list[frozenset[int]] = []
+        self.solver_calls = 0
+        self.cache_hits = 0
+
+    def check(self, given: dict[int, int], time_limit: float = 15.0) -> SolveStatus:
+        matches_reference = all(self.reference[i] == v for i, v in given.items())
+        if matches_reference:
+            for clues in self._unique_clue_sets:
+                if clues.issubset(given):
+                    self.cache_hits += 1
+                    return SolveStatus.INFEASIBLE
+        for w in self._witnesses:
+            if all(w[i] == v for i, v in given.items()):
+                self.cache_hits += 1
+                return SolveStatus.FEASIBLE
+
+        model = self._model.clone()
+        variables = model.proto.variables
+        for i, v in given.items():
+            domain = variables[self._x[i].index].domain
+            domain[0] = v
+            domain[1] = v
+
+        solver = _new_solver(time_limit, self.num_workers)
+        self.solver_calls += 1
+        status = solver.Solve(model)
+        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            self._witnesses.append([solver.Value(xi) for xi in self._x])
+            return SolveStatus.FEASIBLE
+        if status == cp_model.INFEASIBLE:
+            if matches_reference:
+                self._unique_clue_sets.append(frozenset(given))
             return SolveStatus.INFEASIBLE
         return SolveStatus.UNKNOWN

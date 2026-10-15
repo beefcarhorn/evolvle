@@ -2,4 +2,6 @@ __pycache__/
 .venv/
 .vscode/
 .env
+frontend/dist/
 frontend/node_modules/
+random_test_files/

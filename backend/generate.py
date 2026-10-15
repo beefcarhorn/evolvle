@@ -29,7 +29,7 @@ import sys
 import time
 
 from board import Board, generate_board_with_retries as generate_board_with_arrow_retries
-from solver import EvolominoCP, SolveStatus
+from solver import EvolominoCP, SolveStatus, UniquenessChecker
 
 
 def format_grid(rows) -> str:
@@ -111,21 +111,23 @@ def default_solution_path(puzzle_out_path: str) -> str:
 
 
 def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
-                     max_checks: int | None = None, verbose: bool = False):
+                     max_checks: int | None = None, verbose: bool = False,
+                     checker: UniquenessChecker | None = None):
     """
     Greedy clue removal preserving solution uniqueness (mirrors CarveToUnique
     in the paper). Starts from every cell being a clue (square or shaded) and
-    removes clues one at a time in random order, keeping the removal only if
-    the solver PROVES no alternate solution exists.
+    removes clues in random order, keeping a removal only if the solver PROVES
+    no alternate solution exists. Consecutive candidates are tested in small
+    adaptive groups (see try_remove); the result is identical to testing them
+    one at a time.
 
     Fail-closed: if the solver can't prove uniqueness within the time limit
     (SolveStatus.UNKNOWN), the removal is reverted rather than accepted --
     an unproven puzzle would silently ship as "unique" otherwise.
     """
-    arrow_paths = [a.path for a in board.arrows]
-    cp = EvolominoCP(board.m, board.n, arrow_paths)
-
     solution = [1 if i in board.squares() else 0 for i in range(board.size)]
+    if checker is None:
+        checker = make_checker(board)
     path_cells = {cell for arrow in board.arrows for cell in arrow.path}
 
     # Rule: arrow path cells can never be given as shaded clues ('*').
@@ -152,20 +154,41 @@ def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
 
     kept = 0
     unresolved = 0
-    for idx, cell in enumerate(cells):
-        clued.discard(cell)
-        given = {i: solution[i] for i in clued}
-        status = cp.has_alternate_solution(given, solution, time_limit=time_limit_per_check)
-        if status != SolveStatus.INFEASIBLE:
-            # either a genuine alternate solution exists (FEASIBLE) or we
-            # couldn't prove uniqueness in time (UNKNOWN) -- revert either way
-            clued.add(cell)
+
+    def try_remove(group: list[int], known_not_unique: bool = False) -> bool:
+        nonlocal kept, unresolved
+        # Removing a whole group at once is accepted only if uniqueness is proven
+        # for all of it; by monotonicity that matches removing them one by one.
+        # On failure, split and recurse in order so each decision is the same
+        # one the one-at-a-time loop would make.
+        status = SolveStatus.FEASIBLE
+        if not known_not_unique:
+            clued.difference_update(group)
+            given = {i: solution[i] for i in clued}
+            status = checker.check(given, time_limit=time_limit_per_check)
+            if status == SolveStatus.INFEASIBLE:
+                kept += len(group)
+                return True
+            clued.update(group)
+        if len(group) == 1:
             if status == SolveStatus.UNKNOWN:
                 unresolved += 1
-        else:
-            kept += 1
-        if verbose and idx % 10 == 0:
-            print(f"  carve {idx+1}/{len(cells)}, removed so far: {kept}", file=sys.stderr)
+            return False
+        mid = len(group) // 2
+        left_ok = try_remove(group[:mid])
+        # If the whole group had an alternate and the left half was removed,
+        # removing the right half recreates that exact clue set.
+        try_remove(group[mid:], known_not_unique=left_ok and status == SolveStatus.FEASIBLE)
+        return False
+
+    pos = 0
+    chunk = 2
+    while pos < len(cells):
+        group = cells[pos:pos + chunk]
+        pos += len(group)
+        chunk = min(chunk * 2, 8) if try_remove(group) else max(1, chunk // 2)
+        if verbose:
+            print(f"  carve {pos}/{len(cells)}, removed so far: {kept}", file=sys.stderr)
 
     if unresolved and verbose:
         print(f"  {unresolved} candidate removal(s) were inconclusive "
@@ -176,6 +199,12 @@ def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
     given_shaded = {i for i in clued if solution[i] == 0}
     assert_no_shaded_path_cells(board, given_shaded)
     return given_squares, given_shaded, unresolved
+
+
+def make_checker(board: Board) -> UniquenessChecker:
+    cp = EvolominoCP(board.m, board.n, [a.path for a in board.arrows])
+    solution = [1 if i in board.squares() else 0 for i in range(board.size)]
+    return UniquenessChecker(cp, solution)
 
 
 def assert_no_shaded_path_cells(board: Board, given_shaded: set[int]) -> None:
@@ -212,12 +241,14 @@ def carve_to_unique_diverse(board: Board, time_limit_per_check: float = 10.0,
     proven unique (carve_to_unique itself is fail-closed).
     """
     passes = max(1, passes)
+    # Shared across passes so later passes reuse earlier proofs/counterexamples.
+    checker = make_checker(board)
     candidates = []
     total_unresolved = 0
     for p in range(passes):
         given_squares, given_shaded, unresolved = carve_to_unique(
             board, time_limit_per_check=time_limit_per_check,
-            max_checks=max_checks, verbose=verbose)
+            max_checks=max_checks, verbose=verbose, checker=checker)
         candidates.append((given_squares, given_shaded))
         total_unresolved += unresolved
         if verbose:

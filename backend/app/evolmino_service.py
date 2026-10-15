@@ -19,7 +19,9 @@ if str(ROOT) not in sys.path:
 from generate import (  # noqa: E402
     carve_to_unique_diverse,
     generate_board_with_baseline_uniqueness_retries,
+    verify_unique,
 )
+from solver import SolveStatus  # noqa: E402
 
 
 logger = logging.getLogger("evolmino")
@@ -68,13 +70,30 @@ def encode_manual_puzzle_code(
     return f"{MANUAL_CODE_PREFIX}{token}"
 
 
-def encode_generated_puzzle_code(*, rows: int, cols: int, min_arrows: int, seed: int) -> str:
+def encode_generated_puzzle_code(
+    *,
+    rows: int,
+    cols: int,
+    min_arrows: int,
+    seed: int,
+    given_squares: list[int] | None = None,
+    given_shaded: list[int] | None = None,
+    arrow_paths: list[list[int]] | None = None,
+    solution_cells: list[int] | None = None,
+) -> str:
     compact = {
         "r": int(rows),
         "c": int(cols),
         "m": max(1, int(min_arrows)),
         "d": max(1, int(seed)),
     }
+    if given_squares is not None and given_shaded is not None and arrow_paths is not None:
+        compact["g"] = sorted({int(x) for x in given_squares})
+        compact["s"] = sorted({int(x) for x in given_shaded})
+        compact["a"] = [[int(x) for x in path] for path in arrow_paths]
+    if solution_cells is not None:
+        compact["x"] = sorted({int(x) for x in solution_cells})
+
     raw = json.dumps(compact, separators=(",", ":")).encode("utf-8")
     packed = zlib.compress(raw, level=9)
     token = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
@@ -108,18 +127,76 @@ def decode_generated_puzzle_code(code: str) -> dict | None:
     except (TypeError, ValueError):
         return None
 
-    if rows < 4 or cols < 4 or rows > 64 or cols > 64:
+    if rows < 4 or cols < 4 or rows > 2048 or cols > 2048:
         return None
     if min_arrows < 1 or min_arrows > 16:
         return None
     if seed < 1:
         return None
 
+    max_cell = rows * cols
+
+    def _normalize_cells(values: object) -> list[int] | None:
+        if not isinstance(values, list):
+            return None
+        out: set[int] = set()
+        for value in values:
+            try:
+                cell = int(value)
+            except (TypeError, ValueError):
+                return None
+            if cell < 0 or cell >= max_cell:
+                return None
+            out.add(cell)
+        return sorted(out)
+
+    has_embedded_puzzle = any(key in parsed for key in ("g", "s", "a"))
+    given_squares: list[int] = []
+    given_shaded: list[int] = []
+    arrow_paths: list[list[int]] = []
+
+    if has_embedded_puzzle:
+        given_squares = _normalize_cells(parsed.get("g", []))
+        given_shaded = _normalize_cells(parsed.get("s", []))
+        if given_squares is None or given_shaded is None:
+            return None
+        if set(given_squares) & set(given_shaded):
+            return None
+
+        arrow_paths_raw = parsed.get("a", [])
+        if not isinstance(arrow_paths_raw, list):
+            return None
+        for raw_path in arrow_paths_raw:
+            if not isinstance(raw_path, list) or len(raw_path) < 2:
+                return None
+            path: list[int] = []
+            for value in raw_path:
+                try:
+                    cell = int(value)
+                except (TypeError, ValueError):
+                    return None
+                if cell < 0 or cell >= max_cell:
+                    return None
+                path.append(cell)
+            arrow_paths.append(path)
+
+    solution_cells: list[int] = []
+    if "x" in parsed:
+        normalized = _normalize_cells(parsed.get("x", []))
+        if normalized is None:
+            return None
+        solution_cells = normalized
+
     return {
         "rows": rows,
         "cols": cols,
         "min_arrows": min_arrows,
         "seed": seed,
+        "has_embedded_puzzle": has_embedded_puzzle,
+        "given_squares": given_squares,
+        "given_shaded": given_shaded,
+        "arrow_paths": arrow_paths,
+        "solution_cells": solution_cells,
     }
 
 
@@ -173,7 +250,7 @@ def decode_manual_puzzle_code(code: str) -> dict | None:
     except (TypeError, ValueError):
         return None
 
-    if rows < 4 or cols < 4 or rows > 64 or cols > 64:
+    if rows < 4 or cols < 4 or rows > 2048 or cols > 2048:
         return None
 
     max_cell = rows * cols
@@ -272,10 +349,16 @@ def generate_puzzle(
         board,
         time_limit_per_check=min(verify_time_limit, 8.0),
         max_checks=None,
-        passes=2,
+        passes=1,
         verbose=True,
     )
     t_carve = time.perf_counter()
+    # Fresh model, no shared caches: independent proof the shipped clue set is unique.
+    final_status = verify_unique(board, given_squares, given_shaded, time_limit=verify_time_limit)
+    if final_status != SolveStatus.INFEASIBLE:
+        raise RuntimeError(
+            f"{log_prefix} final uniqueness check failed (status={final_status.name}, seed={used_seed})"
+        )
     logger.info(
         "%s carve finished in %.2fs (clues=%s unresolved=%s total=%.2fs)",
         log_prefix,

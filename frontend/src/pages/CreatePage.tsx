@@ -5,9 +5,15 @@ type SandboxTool = "block" | "shaded" | "erase" | "arrow";
 
 type Props = {
   sandboxRows: string;
+  sandboxRowsValue: number;
   setSandboxRows: (next: string) => void;
+  onSandboxRowsBlur: () => void;
+  sandboxRowsError?: string | null;
   sandboxCols: string;
+  sandboxColsValue: number;
   setSandboxCols: (next: string) => void;
+  onSandboxColsBlur: () => void;
+  sandboxColsError?: string | null;
   sandboxTool: SandboxTool;
   setSandboxTool: (next: SandboxTool) => void;
   sandboxBlocks: Set<number>;
@@ -30,15 +36,10 @@ const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
   { tool: "erase", label: "Erase", keybind: "E" },
 ];
 
-function parseGridDimension(value: string, fallback = 8): number {
-  const parsed = parseInt(value, 10);
-  if (!Number.isFinite(parsed)) {
-    return Math.max(4, fallback);
-  }
-  return Math.max(4, parsed);
-}
-
 export default function CreatePage(props: Props) {
+  const sandboxRowsError = props.sandboxRowsError ?? null;
+  const sandboxColsError = props.sandboxColsError ?? null;
+
   return (
     <section className="feature-page-shell">
       <div className="feature-card tab-panel">
@@ -51,8 +52,13 @@ export default function CreatePage(props: Props) {
               id="sandbox-rows"
               value={props.sandboxRows}
               onChange={(e) => props.setSandboxRows(e.target.value)}
+              onBlur={props.onSandboxRowsBlur}
+              className={sandboxRowsError ? "create-size-input-invalid" : undefined}
+              inputMode="numeric"
+              maxLength={4}
               placeholder="rows"
             />
+            {sandboxRowsError && <small className="create-size-error">{sandboxRowsError}</small>}
           </div>
           <div className="create-size-field">
             <label htmlFor="sandbox-cols">Cols</label>
@@ -60,8 +66,13 @@ export default function CreatePage(props: Props) {
               id="sandbox-cols"
               value={props.sandboxCols}
               onChange={(e) => props.setSandboxCols(e.target.value)}
+              onBlur={props.onSandboxColsBlur}
+              className={sandboxColsError ? "create-size-input-invalid" : undefined}
+              inputMode="numeric"
+              maxLength={4}
               placeholder="cols"
             />
+            {sandboxColsError && <small className="create-size-error">{sandboxColsError}</small>}
           </div>
         </div>
 
@@ -90,8 +101,8 @@ export default function CreatePage(props: Props) {
         <div className="create-board-shell">
           <div className="create-board-center">
             <SandboxBoard
-              rows={parseGridDimension(props.sandboxRows || "8")}
-              cols={parseGridDimension(props.sandboxCols || "8")}
+              rows={props.sandboxRowsValue}
+              cols={props.sandboxColsValue}
               blocks={props.sandboxBlocks}
               shaded={props.sandboxShaded}
               arrowPaths={props.sandboxArrows}

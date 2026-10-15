@@ -8,4 +8,4 @@ if [[ -d ".venv" ]]; then
   source .venv/bin/activate
 fi
 
-python prewarm_daily.py --days "${PREWARM_DAYS:-7}"
+python3 prewarm_daily.py --days "${PREWARM_DAYS:-3}"

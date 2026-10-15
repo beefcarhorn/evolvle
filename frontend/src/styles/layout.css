@@ -243,6 +243,16 @@
   min-width: 0;
 }
 
+.create-size-input-invalid {
+  border-color: #d96b86;
+  box-shadow: 0 0 0 1px rgba(217, 107, 134, 0.3);
+}
+
+.create-size-error {
+  color: #f0a6b8;
+  font-size: 0.75rem;
+}
+
 .create-tool-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -394,9 +404,17 @@
 }
 
 .code-box code {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.code-box-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .copy-btn {

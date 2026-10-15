@@ -11,14 +11,16 @@ export default function CodeBox({ code, onCopy, onCopyLink }: Props) {
   return (
     <div className="code-box" role="status">
       <code>{code}</code>
-      <button className="copy-btn" onClick={onCopy} title="Copy code" aria-label="Copy code">
-        📋
-      </button>
-      {onCopyLink && (
-        <button className="copy-btn" onClick={onCopyLink} title="Copy share link" aria-label="Copy share link">
-          🔗
+      <div className="code-box-actions">
+        <button className="copy-btn" onClick={onCopy} title="Copy code" aria-label="Copy code">
+          📋
         </button>
-      )}
+        {onCopyLink && (
+          <button className="copy-btn" onClick={onCopyLink} title="Copy share link" aria-label="Copy share link">
+            🔗
+          </button>
+        )}
+      </div>
     </div>
   );
 }

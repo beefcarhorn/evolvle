@@ -17,7 +17,7 @@ echo "[bootstrap] server name: $SERVER_NAME"
 echo "[bootstrap] service user: $SERVICE_USER"
 
 sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip nginx nodejs npm rsync
+sudo apt-get install -y python3 python3-venv python3-pip nginx nodejs npm rsync curl
 
 sudo mkdir -p "$WEB_ROOT"
 sudo chown -R "$USER":"$USER" "$WEB_ROOT"
