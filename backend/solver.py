@@ -10,6 +10,8 @@ import enum
 import math
 from ortools.sat.python import cp_model
 
+from memtrim import release_memory
+
 
 # Time limits are applied as CP-SAT deterministic time (work units that don't
 # depend on CPU speed or load), so whether a check finishes in budget is the
@@ -355,6 +357,12 @@ class EvolominoCP:
 
     # ------------------------------------------------------------------
     def solve(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
+        try:
+            return self._solve_impl(given, time_limit)
+        finally:
+            release_memory()
+
+    def _solve_impl(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
         """Returns (SolveStatus, x_values_or_None)."""
         model, x = self.build_model(given)
         solver = _new_solver(time_limit)
@@ -366,6 +374,13 @@ class EvolominoCP:
         return SolveStatus.UNKNOWN, None
 
     def has_alternate_solution(self, given: dict[int, int], reference: list[int],
+                                time_limit: float = 15.0) -> SolveStatus:
+        try:
+            return self._has_alternate_solution_impl(given, reference, time_limit)
+        finally:
+            release_memory()
+
+    def _has_alternate_solution_impl(self, given: dict[int, int], reference: list[int],
                                 time_limit: float = 15.0) -> SolveStatus:
         """
         Checks for a feasible x != reference consistent with `given`.
@@ -430,6 +445,14 @@ class UniquenessChecker:
         self.cache_hits = 0
 
     def check(self, given: dict[int, int], time_limit: float = 15.0) -> SolveStatus:
+        calls_before = self.solver_calls
+        try:
+            return self._check_impl(given, time_limit)
+        finally:
+            if self.solver_calls != calls_before:
+                release_memory()
+
+    def _check_impl(self, given: dict[int, int], time_limit: float = 15.0) -> SolveStatus:
         matches_reference = all(self.reference[i] == v for i, v in given.items())
         if matches_reference:
             for clues in self._unique_clue_sets:
