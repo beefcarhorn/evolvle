@@ -5,7 +5,6 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 WEB_ROOT="${WEB_ROOT:-/var/www/evolvle}"
-PREWARM_DAYS="${PREWARM_DAYS:-3}"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -64,6 +63,19 @@ if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
   apt_install "${MISSING_PKGS[@]}"
 fi
 
+# Poll a URL for up to ~3 minutes. --max-time matters: without it, a server that
+# accepts the connection but never answers would hang the whole deploy.
+wait_for() {
+  local url="$1"
+  for _ in {1..30}; do
+    if curl -fs --connect-timeout 2 --max-time 5 "$url" >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 # --- Backend -----------------------------------------------------------------
 
 cd "$BACKEND_DIR"
@@ -83,7 +95,10 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
   exit 1
 fi
 
-timeout 420 python3 prewarm_daily.py --days "$PREWARM_DAYS" || echo "[deploy] prewarm incomplete; cron will finish it"
+# Puzzle generation is NOT part of the deploy: three days from scratch takes ~9
+# minutes here, and the deploy has a hard time limit. The nightly cron job
+# (backend/prewarm_daily_cron.sh) keeps the cache filled. To fill it by hand:
+#   bash ~/evolvle/backend/prewarm_daily_cron.sh
 deactivate
 
 # --- First-time server setup (systemd unit + nginx site) ---------------------
@@ -108,13 +123,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable evolvle-backend
 sudo systemctl restart evolvle-backend
 
-for _ in {1..20}; do
-  if curl -fsS http://127.0.0.1:8000/api/health >/dev/null; then
-    break
-  fi
-  sleep 1
-done
-if ! curl -fsS http://127.0.0.1:8000/api/health >/dev/null; then
+if ! wait_for http://127.0.0.1:8000/api/health; then
   echo "[deploy] backend health check failed" >&2
   sudo journalctl -u evolvle-backend -n 50 --no-pager >&2 || true
   exit 1
@@ -123,12 +132,10 @@ fi
 sudo nginx -t
 sudo systemctl reload nginx
 
-for _ in {1..20}; do
-  if curl -fsS http://127.0.0.1/api/health >/dev/null; then
-    break
-  fi
-  sleep 1
-done
-curl -fsS http://127.0.0.1/api/health >/dev/null
+if ! wait_for http://127.0.0.1/api/health; then
+  echo "[deploy] nginx proxy health check failed" >&2
+  sudo tail -n 20 /var/log/nginx/error.log >&2 || true
+  exit 1
+fi
 
 echo "[deploy] complete"
