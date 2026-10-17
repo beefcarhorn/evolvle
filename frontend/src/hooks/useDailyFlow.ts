@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { checkPuzzle, fetchPuzzleSolution, fetchTodayPuzzle } from "../lib/api";
 import type { LocalDailyHistoryEntry, LocalDailyProgress, StageOutcome } from "../lib/appTypes";
-import { initialFilled, isStageFinished, isStageSolved, simplifyIssues, todayLocalIso } from "../lib/appUtils";
+import { initialFilled, isStageFinished, isStageSolved, puzzleNumberForDate, simplifyIssues, todayLocalIso } from "../lib/appUtils";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { formatDurationAdaptive } from "../lib/time";
 import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "../lib/types";
@@ -16,6 +16,21 @@ type Params = {
 };
 
 const today = todayLocalIso();
+
+const SOLVE_TIME_TIERS: ReadonlyArray<{ maxSeconds: number; emoji: string }> = [
+  { maxSeconds: 30, emoji: "🚀" },
+  { maxSeconds: 60, emoji: "⚡" },
+  { maxSeconds: 2 * 60, emoji: "🔥" },
+  { maxSeconds: 5 * 60, emoji: "🏃" },
+  { maxSeconds: 10 * 60, emoji: "🚶" },
+  { maxSeconds: 20 * 60, emoji: "🐢" },
+];
+const SOLVE_TIME_DEFAULT_EMOJI = "🐌";
+
+function solveTimeEmoji(seconds: number): string {
+  const tier = SOLVE_TIME_TIERS.find((t) => seconds < t.maxSeconds);
+  return tier ? tier.emoji : SOLVE_TIME_DEFAULT_EMOJI;
+}
 
 export function useDailyFlow(params: Params) {
   const { setLoading, setBusyMessage, showError, showSuccess } = params;
@@ -428,12 +443,12 @@ export function useDailyFlow(params: Params) {
     if (!dailyChallengeFinished) {
       return;
     }
-    const puzzleDate = dailyChallenge?.date ?? today;
+    const puzzleDate = puzzleNumberForDate(dailyChallenge?.date ?? today);
     const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "8×8", "10×10"];
     const stageLines = stageLabels.map((label, index) => {
       const outcome = dailyStageSolveSeconds[index] ?? null;
       if (isStageSolved(outcome)) {
-        return `⏱️ ${label}: ${formatDurationAdaptive(outcome)}`;
+        return `${solveTimeEmoji(outcome)} ${label}: ${formatDurationAdaptive(outcome)}`;
       }
       if (outcome === "gave_up") {
         return `❌ ${label}: X`;
