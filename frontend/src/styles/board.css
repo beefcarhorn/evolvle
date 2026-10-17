@@ -29,6 +29,10 @@
   touch-action: pan-x;
 }
 
+.board-scale-host {
+  position: relative;
+}
+
 .board-scale-host,
 .create-board-shell,
 .daily-board-shell .board-scale-host {
@@ -60,6 +64,29 @@
 .create-board-shell::-webkit-scrollbar-thumb:hover,
 .daily-board-shell .board-scale-host::-webkit-scrollbar-thumb:hover {
   background: #4f759f;
+}
+
+.board-scroll-indicator {
+  width: 100%;
+  height: 8px;
+  margin-top: 0.2rem;
+  border-radius: 999px;
+  background: #111d2b;
+  pointer-events: none;
+}
+
+.board-scroll-indicator-thumb {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #4f759f;
+  box-shadow: 0 0 0 1px rgba(16, 29, 45, 0.8), 0 0 6px rgba(79, 117, 159, 0.45);
+}
+
+@media (pointer: fine) {
+  .board-scroll-indicator {
+    display: none;
+  }
 }
 
 .board-scale-shell {

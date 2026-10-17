@@ -54,7 +54,7 @@ export function useLoadFlow(params: Params) {
     }
     lastLoadedCodeFromUrlRef.current = code;
     setShareCode(code);
-    void loadByCodeValue(code);
+    void loadByCodeValue(code, { skipUrlSync: true });
   }, [pathname, search]);
 
   async function loadByCode() {
@@ -62,18 +62,19 @@ export function useLoadFlow(params: Params) {
     await loadByCodeValue(code);
   }
 
-  async function loadByCodeValue(rawCode: string) {
+  async function loadByCodeValue(rawCode: string, options?: { skipUrlSync?: boolean }) {
     const code = rawCode.trim();
     if (!code) {
       return;
     }
+    lastLoadedCodeFromUrlRef.current = code;
     setLoading(true);
     setBusyMessage("Loading puzzle by code...");
     try {
       const next = await fetchPuzzleByCode(code);
       setShareCode(code);
       resetLoad(next);
-      if (pathname === "/load") {
+      if (pathname === "/load" && !options?.skipUrlSync) {
         navigate(`/load?code=${encodeURIComponent(code)}`, { replace: true });
       }
       showSuccess("Successfully loaded puzzle.");

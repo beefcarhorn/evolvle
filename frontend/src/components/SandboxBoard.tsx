@@ -45,6 +45,11 @@ export default function SandboxBoard(props: Props) {
   const [draftArrow, setDraftArrow] = useState<number[]>([]);
   const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
   const [hostWidth, setHostWidth] = useState<number>(0);
+  const [scrollIndicator, setScrollIndicator] = useState<{ visible: boolean; width: number; offset: number }>({
+    visible: false,
+    width: 0,
+    offset: 0,
+  });
   const hostRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -69,17 +74,52 @@ export default function SandboxBoard(props: Props) {
     }
 
     const syncWidth = () => setHostWidth(host.clientWidth);
-    syncWidth();
+    const syncIndicator = () => {
+      const viewport = host.clientWidth;
+      const content = host.scrollWidth;
+      const overflow = content - viewport;
+      if (overflow <= 2) {
+        setScrollIndicator((prev) => (prev.visible ? { visible: false, width: 0, offset: 0 } : prev));
+        return;
+      }
+      const thumbWidth = Math.max(28, Math.min(viewport, (viewport / content) * viewport));
+      const maxOffset = Math.max(0, viewport - thumbWidth);
+      const offset = overflow > 0 ? (host.scrollLeft / overflow) * maxOffset : 0;
+      setScrollIndicator((prev) => {
+        if (
+          prev.visible
+          && Math.abs(prev.width - thumbWidth) < 0.5
+          && Math.abs(prev.offset - offset) < 0.5
+        ) {
+          return prev;
+        }
+        return { visible: true, width: thumbWidth, offset };
+      });
+    };
+
+    const syncLayout = () => {
+      syncWidth();
+      syncIndicator();
+    };
+
+    syncLayout();
+    host.addEventListener("scroll", syncIndicator, { passive: true });
 
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(() => syncWidth());
+      const observer = new ResizeObserver(() => syncLayout());
       observer.observe(host);
-      return () => observer.disconnect();
+      return () => {
+        host.removeEventListener("scroll", syncIndicator);
+        observer.disconnect();
+      };
     }
 
-    window.addEventListener("resize", syncWidth);
-    return () => window.removeEventListener("resize", syncWidth);
-  }, []);
+    window.addEventListener("resize", syncLayout);
+    return () => {
+      host.removeEventListener("scroll", syncIndicator);
+      window.removeEventListener("resize", syncLayout);
+    };
+  }, [boardHeight, boardWidth]);
 
   const boardScale = useMemo(() => {
     if (viewportWidth >= 980) {
@@ -413,6 +453,14 @@ export default function SandboxBoard(props: Props) {
           </div>
         </div>
       </div>
+      {scrollIndicator.visible && (
+        <div className="board-scroll-indicator" aria-hidden="true">
+          <span
+            className="board-scroll-indicator-thumb"
+            style={{ width: `${scrollIndicator.width}px`, transform: `translateX(${scrollIndicator.offset}px)` }}
+          />
+        </div>
+      )}
     </div>
   );
 }
