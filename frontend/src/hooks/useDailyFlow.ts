@@ -469,10 +469,9 @@ export function useDailyFlow(params: Params) {
       ? dailySolvedSeconds ?? dailyStageSolveSeconds.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0)
       : null;
     const shareText = [
-      `🟦 Evolvle ${puzzleDateLabel} (#${puzzleNumber}) 🟦`,
-      '\n',
+      `Evolvle ${puzzleDateLabel} (#${puzzleNumber})`,
       ...stageLines,
-      solvedTotal !== null ? `⏱️ Total: ${formatDurationAdaptive(solvedTotal)}` : "❌ Total: X",
+      solvedTotal !== null ? `⏱️ Total: ${formatDurationAdaptive(solvedTotal)}` : "❌ Total: N/A",
     ].join("\n");
 
     setShareResultBusy(true);

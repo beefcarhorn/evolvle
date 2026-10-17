@@ -51,6 +51,7 @@ export default function DailyPage(props: Props) {
   const highlightedCells = useMemo(() => collectIssueCells(props.issues), [props.issues]);
 
   const allSolved = props.totalSolvedSeconds !== null;
+  const showNextDailyCountdown = allSolved;
   const challengeFinishedWithGiveUp = props.challengeFinished && !allSolved;
   const boardLocked = props.statusLoading || (!props.hasStarted && !allSolved) || stage === null;
   const canShowDailyActions = props.hasStarted && !props.challengeFinished && stage !== null && props.stageSolveSeconds[props.activeStageIndex] === null;
@@ -64,10 +65,12 @@ export default function DailyPage(props: Props) {
             <p className="meta-line">{props.unavailableMessage || "Daily challenge unavailable."}</p>
           </div>
         </section>
-        <div className="next-daily-countdown" role="status" aria-live="polite">
-          <span className="next-daily-label">Next daily in:</span>
-          <span className="timer-value">{formatDurationAdaptive(Math.max(0, props.nextDailyCountdownSeconds))}</span>
-        </div>
+        {showNextDailyCountdown && (
+          <div className="next-daily-countdown" role="status" aria-live="polite">
+            <span className="next-daily-label">Next daily in:</span>
+            <span className="timer-value">{formatDurationAdaptive(Math.max(0, props.nextDailyCountdownSeconds))}</span>
+          </div>
+        )}
       </>
     );
   }
@@ -195,10 +198,12 @@ export default function DailyPage(props: Props) {
           )}
         </section>
       </section>
-      <div className="next-daily-countdown" role="status" aria-live="polite">
-        <span className="next-daily-label">Next daily in:</span>
-        <span className="timer-value">{formatDurationAdaptive(Math.max(0, props.nextDailyCountdownSeconds))}</span>
-      </div>
+      {showNextDailyCountdown && (
+        <div className="next-daily-countdown" role="status" aria-live="polite">
+          <span className="next-daily-label">Next daily in:</span>
+          <span className="timer-value">{formatDurationAdaptive(Math.max(0, props.nextDailyCountdownSeconds))}</span>
+        </div>
+      )}
     </>
   );
 }
