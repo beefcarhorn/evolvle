@@ -15,6 +15,7 @@ export type Toast = {
 export type LocalDailyProgress = {
   challengeId: string;
   startedAtMs: number | null;
+  finishedElapsedSeconds?: number | null;
   stageStartedAtMs?: Array<number | null>;
   stageSolveSeconds: StageOutcome[];
   stageSolutions: Array<number[] | null>;

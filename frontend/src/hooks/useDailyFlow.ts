@@ -54,6 +54,7 @@ export function useDailyFlow(params: Params) {
   const [dailyStageStartedAtMs, setDailyStageStartedAtMs] = useState<Array<number | null>>([]);
   const [dailyTransitionDirection, setDailyTransitionDirection] = useState<"left" | "right" | null>(null);
   const [dailySolvedSeconds, setDailySolvedSeconds] = useState<number | null>(null);
+  const [dailyFinishedElapsedSeconds, setDailyFinishedElapsedSeconds] = useState<number | null>(null);
   const [dailyChallengeStarted, setDailyChallengeStarted] = useState(false);
   const [dailyClockTick, setDailyClockTick] = useState(0);
   const [dailyStatusLoading, setDailyStatusLoading] = useState(false);
@@ -81,6 +82,8 @@ export function useDailyFlow(params: Params) {
   const totalElapsedSeconds =
     dailyIsSolved && dailySolvedSeconds !== null
       ? dailySolvedSeconds
+      : dailyChallengeFinished && dailyFinishedElapsedSeconds !== null
+      ? dailyFinishedElapsedSeconds
       : dailyHasStarted && dailyChallengeStartedAtMs !== null
       ? Math.max(0, Math.floor((nowForDaily - dailyChallengeStartedAtMs) / 1000))
       : activeStageRunningSeconds;
@@ -98,6 +101,7 @@ export function useDailyFlow(params: Params) {
     setDailyChallengeStarted(false);
     setDailyTransitionDirection(null);
     setDailySolvedSeconds(null);
+    setDailyFinishedElapsedSeconds(null);
     setDailyStatusLoading(false);
     setWinModalOpen(false);
     setLastSolveSeconds(null);
@@ -155,10 +159,17 @@ export function useDailyFlow(params: Params) {
       if (solved) {
         const history = readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? [];
         const matchingEntry = history.find((entry) => entry.date === activeDailyDate && entry.challengeId === dailyChallenge.challengeId);
-        const fallback = stageTimes.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0);
-        setDailySolvedSeconds(matchingEntry?.totalSolveSeconds ?? fallback);
+        const fallback = solvedStageSecondsTotal(stageTimes);
+        const completedElapsedSeconds = matchingEntry?.totalSolveSeconds ?? fallback;
+        setDailySolvedSeconds(completedElapsedSeconds);
+        setDailyFinishedElapsedSeconds(completedElapsedSeconds);
+      } else if (completed) {
+        const solvedFallback = solvedStageSecondsTotal(stageTimes);
+        setDailySolvedSeconds(null);
+        setDailyFinishedElapsedSeconds(progress?.finishedElapsedSeconds ?? solvedFallback);
       } else {
         setDailySolvedSeconds(null);
+        setDailyFinishedElapsedSeconds(null);
       }
     } catch (err) {
       showError((err as Error).message);
@@ -238,6 +249,10 @@ export function useDailyFlow(params: Params) {
     return 0;
   }
 
+  function solvedStageSecondsTotal(outcomes: StageOutcome[]): number {
+    return outcomes.reduce<number>((sum, value) => sum + (typeof value === "number" ? value : 0), 0);
+  }
+
   function transitionToStage(nextIndex: number, direction: "left" | "right") {
     if (!dailyChallenge || nextIndex < 0 || nextIndex >= dailyChallenge.stages.length || nextIndex === dailyActiveStageIndex) {
       return;
@@ -311,7 +326,12 @@ export function useDailyFlow(params: Params) {
       const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value));
       const solvedAll = nextStageTimes.every((value) => isStageSolved(value));
       const finishedAll = nextStageTimes.every((value) => value !== null);
-      const finalTotal = solvedAll ? nextStageTimes.reduce<number>((sum, value) => sum + (isStageSolved(value) ? value : 0), 0) : null;
+      const finalTotal = solvedAll ? solvedStageSecondsTotal(nextStageTimes) : null;
+      const completedElapsedSeconds = solvedAll || finishedAll
+        ? (dailyChallengeStartedAtMs !== null
+          ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
+          : finalTotal ?? solvedStageSecondsTotal(nextStageTimes))
+        : null;
 
       const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
       const nextStageSolutions = dailyChallenge.stages.map((_, index) => {
@@ -323,15 +343,13 @@ export function useDailyFlow(params: Params) {
       writeJson(dailyProgressKey(activeDailyDate), {
         challengeId: dailyChallenge.challengeId,
         startedAtMs: dailyChallengeStartedAtMs,
+        finishedElapsedSeconds: completedElapsedSeconds,
         stageStartedAtMs: dailyStageStartedAtMs,
         stageSolveSeconds: nextStageTimes,
         stageSolutions: nextStageSolutions,
       } satisfies LocalDailyProgress);
 
-      if (solvedAll && finalTotal !== null) {
-        const completedElapsedSeconds = dailyChallengeStartedAtMs !== null
-          ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
-          : finalTotal;
+      if (solvedAll && completedElapsedSeconds !== null) {
         const history = readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? [];
         const filtered = history.filter((entry) => entry.date !== activeDailyDate);
         const nextHistory = [
@@ -346,16 +364,15 @@ export function useDailyFlow(params: Params) {
         writeJson(DAILY_HISTORY_KEY, nextHistory);
       }
 
-      if (solvedAll && finalTotal !== null) {
-        const completedElapsedSeconds = dailyChallengeStartedAtMs !== null
-          ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
-          : finalTotal;
+      if (solvedAll && completedElapsedSeconds !== null) {
         setLastSolveSeconds(completedElapsedSeconds);
         setDailySolvedSeconds(completedElapsedSeconds);
+        setDailyFinishedElapsedSeconds(completedElapsedSeconds);
         setWinModalOpen(true);
       } else if (finishedAll) {
         setLastSolveSeconds(null);
         setDailySolvedSeconds(null);
+        setDailyFinishedElapsedSeconds(completedElapsedSeconds);
         setActiveDailyResult("Challenge ended with at least one give up. Share result to post your X.");
       } else {
         goToNextDailyStageAuto(nextStageTimes);
@@ -378,6 +395,7 @@ export function useDailyFlow(params: Params) {
     writeJson(dailyProgressKey(activeDailyDate), {
       challengeId: dailyChallenge.challengeId,
       startedAtMs: now,
+      finishedElapsedSeconds: null,
       stageStartedAtMs: dailyChallenge.stages.map((_, index) => (index === 0 ? now : null)),
       stageSolveSeconds: dailyStageSolveSeconds,
       stageSolutions: dailyChallenge.stages.map(() => null),
@@ -427,18 +445,25 @@ export function useDailyFlow(params: Params) {
       index === dailyActiveStageIndex ? solutionCells : existingProgress?.stageSolutions[index] ?? null
     ));
     const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? "gave_up" : value));
+    const finishedAll = nextStageTimes.every((value) => value !== null);
+    const completedElapsedSeconds = finishedAll
+      ? (dailyChallengeStartedAtMs !== null
+        ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
+        : solvedStageSecondsTotal(nextStageTimes))
+      : null;
     writeJson(dailyProgressKey(activeDailyDate), {
       challengeId: dailyChallenge.challengeId,
       startedAtMs: dailyChallengeStartedAtMs,
+      finishedElapsedSeconds: completedElapsedSeconds,
       stageStartedAtMs: dailyStageStartedAtMs,
       stageSolveSeconds: nextStageTimes,
       stageSolutions: nextSolutions,
     } satisfies LocalDailyProgress);
 
-    const finishedAll = nextStageTimes.every((value) => value !== null);
     if (finishedAll) {
       setLastSolveSeconds(null);
       setDailySolvedSeconds(null);
+      setDailyFinishedElapsedSeconds(completedElapsedSeconds);
       showSuccess("Daily challenge ended. Share to post your result with X.");
       return;
     }
@@ -466,7 +491,7 @@ export function useDailyFlow(params: Params) {
     });
     const solvedAll = dailyStageSolveSeconds.every((value) => isStageSolved(value));
     const solvedTotal = solvedAll
-      ? dailySolvedSeconds ?? dailyStageSolveSeconds.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0)
+      ? dailySolvedSeconds ?? solvedStageSecondsTotal(dailyStageSolveSeconds)
       : null;
     const shareText = [
       `Evolvle ${puzzleDateLabel} (#${puzzleNumber})`,
@@ -507,10 +532,12 @@ export function useDailyFlow(params: Params) {
     writeJson(dailyProgressKey(activeDailyDate), {
       challengeId: dailyChallenge.challengeId,
       startedAtMs: dailyChallengeStartedAtMs,
+      finishedElapsedSeconds: null,
       stageStartedAtMs: dailyStageStartedAtMs,
       stageSolveSeconds: nextTimes,
       stageSolutions: nextSolutions,
     } satisfies LocalDailyProgress);
+    setDailyFinishedElapsedSeconds(null);
   }
 
   return {
