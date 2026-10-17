@@ -54,7 +54,9 @@ export function useDailyFlow(params: Params) {
       ? Math.max(0, Math.floor((nowForDaily - (dailyStageStartedAtMs[dailyActiveStageIndex] ?? nowForDaily)) / 1000))
       : 0;
   const totalElapsedSeconds =
-    dailyHasStarted && dailyChallengeStartedAtMs !== null
+    dailyIsSolved && dailySolvedSeconds !== null
+      ? dailySolvedSeconds
+      : dailyHasStarted && dailyChallengeStartedAtMs !== null
       ? Math.max(0, Math.floor((nowForDaily - dailyChallengeStartedAtMs) / 1000))
       : activeStageRunningSeconds;
 
