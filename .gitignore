@@ -5,3 +5,6 @@ __pycache__/
 frontend/dist/
 frontend/node_modules/
 random_test_files/
+
+# runtime data
+backend/instance/
