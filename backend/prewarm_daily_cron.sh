@@ -8,6 +8,9 @@ if [[ -d ".venv" ]]; then
   source .venv/bin/activate
 fi
 
+# Keep shell timestamps aligned with daily puzzle rollovers.
+export TZ="${TZ:-America/New_York}"
+
 # If memory ever runs out, make the generator the kernel's first victim, never
 # the web server. Raising your own score needs no privileges, and it is
 # inherited by the python process started below.

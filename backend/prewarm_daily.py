@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date
 
 from app.app import app
 from app.config import load_settings
 from app.daily_cache import cached_daily_dates
 from app.daily_cache import prewarm_cached_daily_entries
+from app.time_utils import today_et
 
 
 def main() -> None:
@@ -20,7 +20,7 @@ def main() -> None:
     with app.app_context():
         generated_days = prewarm_cached_daily_entries(
             settings.daily_cache_path,
-            start_date=date.today(),
+            start_date=today_et(),
             days=days,
             daily_sizes=settings.daily_sizes,
             daily_min_arrows=settings.daily_min_arrows,

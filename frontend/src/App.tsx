@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 
 import AppNav from "./components/AppNav";
 import type { Toast } from "./lib/appTypes";
-import { puzzleNumberForDate, tabFromPath, todayLocalIso } from "./lib/appUtils";
+import { formatIsoDateInEastern, puzzleNumberForDate, tabFromPath, todayEasternIso } from "./lib/appUtils";
 import { formatDurationAdaptive } from "./lib/time";
 import { RULES_SEEN_KEY } from "./lib/storage";
 import { TAB_PATHS, type NavTab } from "./lib/view";
@@ -15,7 +15,7 @@ import DailyPage from "./pages/DailyPage";
 import HomePage from "./pages/HomePage";
 import LoadPage from "./pages/LoadPage";
 
-const today = todayLocalIso();
+const today = todayEasternIso();
 
 export default function App() {
   const location = useLocation();
@@ -105,11 +105,7 @@ export default function App() {
   }
 
   const activeTab = tabFromPath(location.pathname);
-  const landingDateLabel = new Intl.DateTimeFormat(undefined, {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${today}T00:00:00`));
+  const landingDateLabel = formatIsoDateInEastern(today, "long");
   const landingPuzzleNumber = puzzleNumberForDate(today);
 
   if (loading) {
@@ -189,6 +185,7 @@ export default function App() {
                 onSelectStage={(index) => dailyFlow.transitionToStage(index, index < dailyFlow.dailyActiveStageIndex ? "right" : "left")}
                 onShareResult={() => void dailyFlow.onShareDailyResult()}
                 shareBusy={dailyFlow.shareResultBusy}
+                nextDailyCountdownSeconds={dailyFlow.nextDailyCountdownSeconds}
               />
             }
           />

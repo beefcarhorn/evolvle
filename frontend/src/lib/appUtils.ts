@@ -3,6 +3,7 @@ import type { NavTab } from "./view";
 import type { StageOutcome } from "./appTypes";
 
 const DAILY_NUMBERING_START_DATE = "2026-10-17";
+const EASTERN_TIME_ZONE = "America/New_York";
 
 const ISSUE_MESSAGE_BY_CODE: Record<string, string> = {
   missing_given_square: "Some required clue squares are missing.",
@@ -14,12 +15,84 @@ const ISSUE_MESSAGE_BY_CODE: Record<string, string> = {
   count_mismatch: "Your filled cell count is incorrect.",
 };
 
-export function todayLocalIso(): string {
-  const value = new Date();
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
+function easternDateParts(value: Date): { year: string; month: string; day: string } {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: EASTERN_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = formatter.formatToParts(value);
+  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
+  const month = parts.find((part) => part.type === "month")?.value ?? "01";
+  const day = parts.find((part) => part.type === "day")?.value ?? "01";
+  return { year, month, day };
+}
+
+function parseOffsetMinutes(offsetValue: string): number | null {
+  if (offsetValue === "GMT" || offsetValue === "UTC") {
+    return 0;
+  }
+  const match = offsetValue.match(/^GMT([+-])(\d{1,2})(?::?(\d{2}))?$/);
+  if (!match) {
+    return null;
+  }
+  const sign = match[1] === "+" ? 1 : -1;
+  const hours = Number(match[2]);
+  const minutes = Number(match[3] ?? "0");
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return null;
+  }
+  return sign * (hours * 60 + minutes);
+}
+
+function offsetMinutesAt(value: Date): number | null {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: EASTERN_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZoneName: "shortOffset",
+  });
+  const offsetLabel = formatter.formatToParts(value).find((part) => part.type === "timeZoneName")?.value ?? "";
+  return parseOffsetMinutes(offsetLabel);
+}
+
+export function todayEasternIso(nowMs: number = Date.now()): string {
+  const { year, month, day } = easternDateParts(new Date(nowMs));
   return `${year}-${month}-${day}`;
+}
+
+export function formatIsoDateInEastern(dateIso: string, month: "short" | "long" = "long"): string {
+  const [yearRaw, monthRaw, dayRaw] = dateIso.split("-");
+  const year = Number(yearRaw);
+  const monthIndex = Number(monthRaw);
+  const day = Number(dayRaw);
+  if (!Number.isFinite(year) || !Number.isFinite(monthIndex) || !Number.isFinite(day)) {
+    return dateIso;
+  }
+  const stableReference = new Date(Date.UTC(year, monthIndex - 1, day, 12, 0, 0));
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: EASTERN_TIME_ZONE,
+    month,
+    day: "numeric",
+    year: "numeric",
+  }).format(stableReference);
+}
+
+export function secondsUntilNextEasternMidnight(nowMs: number = Date.now()): number {
+  const { year, month, day } = easternDateParts(new Date(nowMs));
+  const nextUtcDate = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + 1));
+  const nextYear = nextUtcDate.getUTCFullYear();
+  const nextMonth = nextUtcDate.getUTCMonth() + 1;
+  const nextDay = nextUtcDate.getUTCDate();
+  const midnightGuess = new Date(Date.UTC(nextYear, nextMonth - 1, nextDay, 0, 0, 0));
+  const offsetMinutes = offsetMinutesAt(midnightGuess);
+  if (offsetMinutes === null) {
+    return 0;
+  }
+  const nextMidnightUtcMs = Date.UTC(nextYear, nextMonth - 1, nextDay, 0, 0, 0) - offsetMinutes * 60_000;
+  return Math.max(0, Math.floor((nextMidnightUtcMs - nowMs) / 1000));
 }
 
 export function puzzleNumberForDate(dateIso: string): number | null {

@@ -66,9 +66,9 @@ fi
 # Poll a URL for up to ~3 minutes. --max-time matters: without it, a server that
 # accepts the connection but never answers would hang the whole deploy.
 wait_for() {
-  local url="$1"
+  local url="$1"; shift
   for _ in {1..30}; do
-    if curl -fs --connect-timeout 2 --max-time 5 "$url" >/dev/null; then
+    if curl -fs --connect-timeout 2 --max-time 5 "$@" "$url" >/dev/null; then
       return 0
     fi
     sleep 1
@@ -123,7 +123,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable evolvle-backend
 sudo systemctl restart evolvle-backend
 
-if ! wait_for http://127.0.0.1:8000/api/health; then
+if ! wait_for https://evolvle.com/api/health --resolve evolvle.com:443:127.0.0.1; then
   echo "[deploy] backend health check failed" >&2
   sudo journalctl -u evolvle-backend -n 50 --no-pager >&2 || true
   exit 1
@@ -132,7 +132,7 @@ fi
 sudo nginx -t
 sudo systemctl reload nginx
 
-if ! wait_for http://127.0.0.1/api/health; then
+if ! wait_for https://evolvle.com/api/health --resolve evolvle.com:443:127.0.0.1; then
   echo "[deploy] nginx proxy health check failed" >&2
   sudo tail -n 20 /var/log/nginx/error.log >&2 || true
   exit 1

@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-$HOME/evolvle}"
 WEB_ROOT="${WEB_ROOT:-/var/www/evolvle}"
-SERVER_NAME="${SERVER_NAME:-_}"
+SERVER_NAME="${SERVER_NAME:-evolvle.com}"
 SERVICE_USER="${SERVICE_USER:-$USER}"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -45,8 +45,18 @@ sed \
   -e "s|__SERVER_NAME__|$SERVER_NAME|g" \
   "$APP_DIR/deploy/ec2/evolvle-nginx.conf" > "$NGINX_OUT"
 
-sudo cp "$SERVICE_OUT" /etc/systemd/system/evolvle-backend.service
-sudo cp "$NGINX_OUT" /etc/nginx/sites-available/evolvle
+UNIT=/etc/systemd/system/evolvle-backend.service
+if [ -f "$UNIT" ]; then
+  echo "[bootstrap] systemd unit exists, leaving it untouched"
+else
+  sudo cp "$SERVICE_OUT" "$UNIT"
+fi
+NGINX_SITE=/etc/nginx/sites-available/evolvle
+if [ -f "$NGINX_SITE" ]; then
+  echo "[bootstrap] nginx site exists, leaving it untouched (certbot may have edited it)"
+else
+  sudo cp "$NGINX_OUT" "$NGINX_SITE"
+fi
 sudo ln -sf /etc/nginx/sites-available/evolvle /etc/nginx/sites-enabled/evolvle
 sudo rm -f /etc/nginx/sites-enabled/default
 

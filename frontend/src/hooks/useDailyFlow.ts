@@ -2,7 +2,16 @@ import { useEffect, useState } from "react";
 
 import { checkPuzzle, fetchPuzzleSolution, fetchTodayPuzzle } from "../lib/api";
 import type { LocalDailyHistoryEntry, LocalDailyProgress, StageOutcome } from "../lib/appTypes";
-import { initialFilled, isStageFinished, isStageSolved, puzzleNumberForDate, simplifyIssues, todayLocalIso } from "../lib/appUtils";
+import {
+  formatIsoDateInEastern,
+  initialFilled,
+  isStageFinished,
+  isStageSolved,
+  puzzleNumberForDate,
+  secondsUntilNextEasternMidnight,
+  simplifyIssues,
+  todayEasternIso,
+} from "../lib/appUtils";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { formatDurationAdaptive } from "../lib/time";
 import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "../lib/types";
@@ -15,7 +24,7 @@ type Params = {
   showSuccess: (message: string) => void;
 };
 
-const today = todayLocalIso();
+const today = todayEasternIso();
 
 const SOLVE_TIME_TIERS: ReadonlyArray<{ maxSeconds: number; emoji: string }> = [
   { maxSeconds: 30, emoji: "🚀" },
@@ -64,6 +73,7 @@ export function useDailyFlow(params: Params) {
   const activeDailyDate = dailyChallenge?.date ?? today;
 
   const nowForDaily = Date.now() + dailyClockTick * 0;
+  const nextDailyCountdownSeconds = secondsUntilNextEasternMidnight(nowForDaily);
   const activeStageRunningSeconds =
     dailyHasStarted && !dailyChallengeFinished && dailyStageStartedAtMs[dailyActiveStageIndex] !== null
       ? Math.max(0, Math.floor((nowForDaily - (dailyStageStartedAtMs[dailyActiveStageIndex] ?? nowForDaily)) / 1000))
@@ -190,14 +200,11 @@ export function useDailyFlow(params: Params) {
   }, [dailyChallenge?.challengeId]);
 
   useEffect(() => {
-    if (!dailyHasStarted || dailyChallengeFinished || dailyChallengeStartedAtMs === null) {
-      return;
-    }
     const timer = setInterval(() => {
       setDailyClockTick((value) => value + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [dailyChallengeFinished, dailyChallengeStartedAtMs, dailyHasStarted]);
+  }, []);
 
   function setActiveDailyIssues(next: ValidationIssue[]) {
     setDailyIssuesByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? next : value)));
@@ -443,7 +450,9 @@ export function useDailyFlow(params: Params) {
     if (!dailyChallengeFinished) {
       return;
     }
-    const puzzleDate = puzzleNumberForDate(dailyChallenge?.date ?? today);
+    const puzzleDate = dailyChallenge?.date ?? today;
+    const puzzleDateLabel = formatIsoDateInEastern(puzzleDate, "short");
+    const puzzleNumber = puzzleNumberForDate(puzzleDate);
     const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "8×8", "10×10"];
     const stageLines = stageLabels.map((label, index) => {
       const outcome = dailyStageSolveSeconds[index] ?? null;
@@ -460,7 +469,8 @@ export function useDailyFlow(params: Params) {
       ? dailySolvedSeconds ?? dailyStageSolveSeconds.reduce((sum, value) => sum + (isStageSolved(value) ? value : 0), 0)
       : null;
     const shareText = [
-      `Evolvle ${puzzleDate}`,
+      `🟦 Evolvle ${puzzleDateLabel} (#${puzzleNumber}) 🟦`,
+      '\n',
       ...stageLines,
       solvedTotal !== null ? `⏱️ Total: ${formatDurationAdaptive(solvedTotal)}` : "❌ Total: X",
     ].join("\n");
@@ -532,5 +542,6 @@ export function useDailyFlow(params: Params) {
     setGiveUpConfirmOpen,
     onConfirmGiveUpDaily,
     lastSolveSeconds,
+    nextDailyCountdownSeconds,
   };
 }

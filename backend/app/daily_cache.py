@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 
 from .evolmino_service import encode_generated_puzzle_code, generate_puzzle, puzzle_to_payload, seed_for_date
+from .time_utils import today_et
 
 
 _CACHE_FORMAT_VERSION = 1
@@ -224,7 +225,7 @@ def generate_daily_entries(
     try:
         base_seed = seed_for_date(date.fromisoformat(puzzle_date))
     except ValueError:
-        base_seed = seed_for_date(date.today())
+        base_seed = seed_for_date(today_et())
 
     out: list[dict] = []
     for index, size in enumerate([max(4, int(v)) for v in daily_sizes]):

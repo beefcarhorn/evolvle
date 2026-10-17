@@ -24,6 +24,7 @@ from .evolmino_service import (
     generate_puzzle,
     puzzle_to_payload,
 )
+from .time_utils import today_et, today_et_iso
 
 
 def create_app() -> Flask:
@@ -49,7 +50,7 @@ def create_app() -> Flask:
     daily_cache_path = settings.daily_cache_path
     prewarm_cached_daily_entries(
         daily_cache_path,
-        start_date=date.today(),
+        start_date=today_et(),
         days=3,
         daily_sizes=settings.daily_sizes,
         daily_min_arrows=settings.daily_min_arrows,
@@ -117,13 +118,13 @@ def create_app() -> Flask:
 
     @app.get("/api/puzzle/today")
     def puzzle_today():
-        puzzle_date = request.args.get("date") or date.today().isoformat()
+        puzzle_date = request.args.get("date") or today_et_iso()
         entries = daily_code_puzzles_for_date(puzzle_date)
         if entries is None:
             ensure_daily_cache_background(puzzle_date, days_ahead=2)
             return {"error": "Daily puzzle is currently being generated, come back soon!"}, 503
 
-        if puzzle_date == date.today().isoformat():
+        if puzzle_date == today_et_iso():
             ensure_daily_cache_background(puzzle_date, days_ahead=2)
 
         stages = [entry["payload"] for entry in entries]
@@ -372,7 +373,7 @@ def create_app() -> Flask:
                     generated_solution_cells = set(code_puzzle.solution_cells)
 
         if decoded_payload is None and generated_payload is None:
-            puzzle_date = str(payload.get("date") or date.today().isoformat())
+            puzzle_date = str(payload.get("date") or today_et_iso())
             fallback_stages = daily_code_puzzles_for_date(puzzle_date)
             if fallback_stages is None:
                 ensure_daily_cache_background(puzzle_date, days_ahead=2)
