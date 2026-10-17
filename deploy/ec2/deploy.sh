@@ -83,7 +83,7 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
   exit 1
 fi
 
-python3 prewarm_daily.py --days "$PREWARM_DAYS"
+timeout 420 python3 prewarm_daily.py --days "$PREWARM_DAYS" || echo "[deploy] prewarm incomplete; cron will finish it"
 deactivate
 
 # --- First-time server setup (systemd unit + nginx site) ---------------------
