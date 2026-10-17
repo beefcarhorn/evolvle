@@ -112,7 +112,7 @@ def default_solution_path(puzzle_out_path: str) -> str:
 
 def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
                      max_checks: int | None = None, verbose: bool = False,
-                     checker: UniquenessChecker | None = None):
+                     checker: UniquenessChecker | None = None): 
     """
     Greedy clue removal preserving solution uniqueness (mirrors CarveToUnique
     in the paper). Starts from every cell being a clue (square or shaded) and
