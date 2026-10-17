@@ -2,7 +2,7 @@ import type { PuzzlePayload, ValidationIssue } from "./types";
 import type { NavTab } from "./view";
 import type { StageOutcome } from "./appTypes";
 
-const DAILY_NUMBERING_START_DATE = "2026-10-11";
+const DAILY_NUMBERING_START_DATE = "2026-10-17";
 
 const ISSUE_MESSAGE_BY_CODE: Record<string, string> = {
   missing_given_square: "Some required clue squares are missing.",
