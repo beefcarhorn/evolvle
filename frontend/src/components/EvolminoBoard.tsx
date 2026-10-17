@@ -36,6 +36,7 @@ export default function EvolminoBoard({
   });
   const hostRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const captureTargetRef = useRef<HTMLElement | null>(null);
   const pointerDownRef = useRef(false);
   const dragModeRef = useRef<"fill" | "erase" | null>(null);
   const dragFilledRef = useRef<Set<number>>(new Set(filledCells));
@@ -178,9 +179,19 @@ export default function EvolminoBoard({
   };
 
   const finishDrag = () => {
+    const activePointerId = activePointerIdRef.current;
+    const captureTarget = captureTargetRef.current;
+    if (
+      activePointerId !== null
+      && captureTarget
+      && captureTarget.hasPointerCapture?.(activePointerId)
+    ) {
+      captureTarget.releasePointerCapture(activePointerId);
+    }
     pointerDownRef.current = false;
     dragModeRef.current = null;
     activePointerIdRef.current = null;
+    captureTargetRef.current = null;
     lastDragCellRef.current = null;
   };
 
@@ -201,7 +212,10 @@ export default function EvolminoBoard({
       <div className="board-scale-shell" style={boardScaleStyle}>
         <div
           className="board-wrap"
-          onPointerLeave={() => {
+          onPointerLeave={(event) => {
+            if (event.pointerType === "touch") {
+              return;
+            }
             if (!pointerDownRef.current) {
               return;
             }
@@ -229,6 +243,7 @@ export default function EvolminoBoard({
             ref={boardRef}
             className={disabled && dimWhenDisabled ? "board board-disabled" : "board"}
             style={{ gridTemplateColumns: `repeat(${cols}, ${CELL}px)` }}
+            onDragStart={(event) => event.preventDefault()}
             onPointerMove={(event) => {
               const dragMode = dragModeRef.current;
               if (!pointerDownRef.current || !dragMode || activePointerIdRef.current !== event.pointerId) {
@@ -247,7 +262,10 @@ export default function EvolminoBoard({
               }
               finishDrag();
             }}
-            onPointerLeave={() => {
+            onPointerLeave={(event) => {
+              if (event.pointerType === "touch") {
+                return;
+              }
               if (!pointerDownRef.current) {
                 return;
               }
@@ -303,6 +321,7 @@ export default function EvolminoBoard({
                   const mode: "fill" | "erase" = filledCells.has(idx) ? "erase" : "fill";
                   dragFilledRef.current = new Set(filledCells);
                   activePointerIdRef.current = event.pointerId;
+                  captureTargetRef.current = event.currentTarget;
                   lastDragCellRef.current = idx;
                   pointerDownRef.current = true;
                   dragModeRef.current = mode;

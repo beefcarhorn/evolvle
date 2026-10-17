@@ -52,6 +52,7 @@ export default function SandboxBoard(props: Props) {
   });
   const hostRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const captureTargetRef = useRef<HTMLElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const lastDragCellRef = useRef<number | null>(null);
 
@@ -287,10 +288,20 @@ export default function SandboxBoard(props: Props) {
   };
 
   const finishPointerInteraction = () => {
+    const activePointerId = activePointerIdRef.current;
+    const captureTarget = captureTargetRef.current;
+    if (
+      activePointerId !== null
+      && captureTarget
+      && captureTarget.hasPointerCapture?.(activePointerId)
+    ) {
+      captureTarget.releasePointerCapture(activePointerId);
+    }
     setPointerDown(false);
     setPaintMode(null);
     setHoveredIndex(null);
     activePointerIdRef.current = null;
+    captureTargetRef.current = null;
     lastDragCellRef.current = null;
     if (tool === "arrow") {
       finalizeArrow();
@@ -304,7 +315,10 @@ export default function SandboxBoard(props: Props) {
       <div className="board-scale-shell" style={boardScaleStyle}>
         <div
           className="board-wrap"
-          onPointerLeave={() => {
+          onPointerLeave={(event) => {
+            if (event.pointerType === "touch") {
+              return;
+            }
             if (!pointerDown) {
               return;
             }
@@ -332,6 +346,7 @@ export default function SandboxBoard(props: Props) {
             ref={boardRef}
             className="board"
             style={{ gridTemplateColumns: `repeat(${cols}, ${CELL}px)` }}
+            onDragStart={(event) => event.preventDefault()}
             onPointerMove={(event) => {
               const idx = getCellIndexFromPoint(event.clientX, event.clientY);
               setHoveredIndex(idx);
@@ -397,6 +412,7 @@ export default function SandboxBoard(props: Props) {
                   onPointerDown={(event) => {
                     event.preventDefault();
                     activePointerIdRef.current = event.pointerId;
+                    captureTargetRef.current = event.currentTarget;
                     lastDragCellRef.current = idx;
                     setPointerDown(true);
                     event.currentTarget.setPointerCapture(event.pointerId);
