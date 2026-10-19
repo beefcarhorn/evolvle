@@ -207,11 +207,16 @@ export default function App() {
                 setSandboxTool={createFlow.setSandboxTool}
                 sandboxBlocks={createFlow.sandboxBlocks}
                 setSandboxBlocks={createFlow.setSandboxBlocks}
+                sandboxDraftBlocks={createFlow.sandboxDraftBlocks}
+                setSandboxDraftBlocks={createFlow.setSandboxDraftBlocks}
                 sandboxShaded={createFlow.sandboxShaded}
                 setSandboxShaded={createFlow.setSandboxShaded}
                 sandboxArrows={createFlow.sandboxArrows}
                 setSandboxArrows={createFlow.setSandboxArrows}
+                sandboxIssues={createFlow.sandboxIssues}
+                sandboxResult={createFlow.sandboxResult}
                 onCreateSandbox={() => void createFlow.createSandboxPuzzle()}
+                onCheckSolution={createFlow.checkSandboxSolution}
                 latestCreateCode={createFlow.latestCreateCode}
                 onCopyCreateCode={() => void createFlow.copyCreateCodeToClipboard()}
                 onCopyCreateLink={() => void createFlow.copyCreateLinkToClipboard()}

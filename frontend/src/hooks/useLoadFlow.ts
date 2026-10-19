@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { NavigateFunction } from "react-router-dom";
 
-import { checkPuzzle, fetchPuzzleByCode } from "../lib/api";
+import { fetchPuzzleByCode, fetchPuzzleSolution } from "../lib/api";
 import { initialFilled, setsEqual, simplifyIssues } from "../lib/appUtils";
+import { checkSubmission } from "../lib/boardValidation";
 import type { PuzzlePayload, ValidationIssue } from "../lib/types";
 
 type Params = {
@@ -24,14 +25,42 @@ export function useLoadFlow(params: Params) {
   const [loadResult, setLoadResult] = useState<string>("");
   const [loadIssues, setLoadIssues] = useState<ValidationIssue[]>([]);
   const [shareCode, setShareCode] = useState("");
+  const [loadSolutionCells, setLoadSolutionCells] = useState<Set<number> | null>(null);
+  const [loadSolutionReady, setLoadSolutionReady] = useState(false);
 
   const lastLoadedCodeFromUrlRef = useRef<string | null>(null);
+  const loadSolutionRequestTokenRef = useRef(0);
 
   function resetLoad(next: PuzzlePayload) {
     setLoadPuzzle(next);
     setLoadFilled(initialFilled(next));
     setLoadIssues([]);
     setLoadResult("");
+
+    const requestToken = loadSolutionRequestTokenRef.current + 1;
+    loadSolutionRequestTokenRef.current = requestToken;
+    setLoadSolutionReady(false);
+    setLoadSolutionCells(null);
+
+    void (async () => {
+      try {
+        const response = await fetchPuzzleSolution(next.puzzleId);
+        if (loadSolutionRequestTokenRef.current !== requestToken) {
+          return;
+        }
+        setLoadSolutionCells(new Set(response.filledCells));
+      } catch {
+        if (loadSolutionRequestTokenRef.current !== requestToken) {
+          return;
+        }
+        setLoadSolutionCells(null);
+      } finally {
+        if (loadSolutionRequestTokenRef.current !== requestToken) {
+          return;
+        }
+        setLoadSolutionReady(true);
+      }
+    })();
   }
 
   function setLoadFilledWithFeedbackClear(next: Set<number>) {
@@ -56,6 +85,49 @@ export function useLoadFlow(params: Params) {
     setShareCode(code);
     void loadByCodeValue(code, { skipUrlSync: true });
   }, [pathname, search]);
+
+  useEffect(() => {
+    if (!loadPuzzle || !loadSolutionReady) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const validation = checkSubmission({
+        rows: loadPuzzle.rows,
+        cols: loadPuzzle.cols,
+        givenSquares: loadPuzzle.givenSquares,
+        givenShaded: loadPuzzle.givenShaded,
+        arrowPaths: loadPuzzle.arrowPaths,
+      }, loadSolutionCells, Array.from(loadFilled));
+
+      if (!validation.correct) {
+        return;
+      }
+
+      setLoadIssues([]);
+      setLoadResult("✅ Correct solution!");
+    }, 100);
+
+    return () => window.clearTimeout(timer);
+  }, [loadPuzzle?.puzzleId, loadFilled, loadSolutionReady, loadSolutionCells]);
+
+  async function ensureLoadSolutionCells(puzzle: PuzzlePayload): Promise<Set<number> | null> {
+    if (loadSolutionReady) {
+      return loadSolutionCells;
+    }
+
+    try {
+      const response = await fetchPuzzleSolution(puzzle.puzzleId);
+      const solved = new Set(response.filledCells);
+      setLoadSolutionCells(solved);
+      setLoadSolutionReady(true);
+      return solved;
+    } catch {
+      setLoadSolutionCells(null);
+      setLoadSolutionReady(true);
+      return null;
+    }
+  }
 
   async function loadByCode() {
     const code = shareCode.trim();
@@ -90,21 +162,32 @@ export function useLoadFlow(params: Params) {
     if (!loadPuzzle) {
       return;
     }
-    try {
-      const res = await checkPuzzle(loadPuzzle.puzzleId, Array.from(loadFilled));
-      if (res.correct) {
-        setLoadIssues([]);
-        setLoadResult("✅ Correct solution!");
-      } else {
-        setLoadResult("❌ Not solved yet. Fix highlighted issue.");
-        const simplified = simplifyIssues(
-          res.issues.length ? res.issues : [{ code: "count_mismatch", message: "Incorrect square count.", cells: [] }]
-        );
-        setLoadIssues(simplified);
-      }
-    } catch (err) {
-      showError((err as Error).message);
+
+    const solutionCells = await ensureLoadSolutionCells(loadPuzzle);
+    if (!solutionCells) {
+      showError("Could not validate solution right now.");
+      return;
     }
+
+    const validation = checkSubmission({
+      rows: loadPuzzle.rows,
+      cols: loadPuzzle.cols,
+      givenSquares: loadPuzzle.givenSquares,
+      givenShaded: loadPuzzle.givenShaded,
+      arrowPaths: loadPuzzle.arrowPaths,
+    }, solutionCells, Array.from(loadFilled));
+
+    if (validation.correct) {
+      setLoadIssues([]);
+      setLoadResult("✅ Correct solution!");
+      return;
+    }
+
+    setLoadResult("❌ Not solved yet. Fix highlighted issue.");
+    const simplified = simplifyIssues(
+      validation.issues.length ? validation.issues : [{ code: "count_mismatch", message: "Incorrect square count.", cells: [] }]
+    );
+    setLoadIssues(simplified);
   }
 
   function onResetLoad() {

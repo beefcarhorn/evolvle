@@ -254,10 +254,18 @@
 }
 
 .cell-preview-block {
-  border-color: #5a7390;
+  border-color: #617593;
 }
 
 .cell-preview-block .cell-inner {
+  border-color: #bccde0;
+}
+
+.cell-preview-draft {
+  border-color: #5a7390;
+}
+
+.cell-preview-draft .cell-inner {
   border-color: #9fd8ff;
 }
 

@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-type Tool = "block" | "shaded" | "erase" | "arrow";
+type Tool = "block" | "draft" | "shaded" | "erase" | "arrow";
 
 type Props = {
   rows: number;
   cols: number;
   blocks: Set<number>;
+  draftBlocks: Set<number>;
   shaded: Set<number>;
   arrowPaths: number[][];
+  highlightedCells?: Set<number>;
   tool: Tool;
   onBlocksChange: (next: Set<number>) => void;
+  onDraftBlocksChange: (next: Set<number>) => void;
   onShadedChange: (next: Set<number>) => void;
   onArrowPathsChange: (next: number[][]) => void;
   onCommit?: () => void;
@@ -17,7 +20,7 @@ type Props = {
 
 const CELL = 42;
 
-type PaintMode = "block" | "shaded" | "erase";
+type PaintMode = "block" | "draft" | "shaded" | "erase";
 
 function adjacent(a: number, b: number, cols: number): boolean {
   const ar = Math.floor(a / cols);
@@ -36,7 +39,21 @@ function findArrowHead(arrowPaths: number[][], idx: number): number {
 }
 
 export default function SandboxBoard(props: Props) {
-  const { rows, cols, blocks, shaded, arrowPaths, tool, onBlocksChange, onShadedChange, onArrowPathsChange, onCommit } = props;
+  const {
+    rows,
+    cols,
+    blocks,
+    draftBlocks,
+    shaded,
+    arrowPaths,
+    highlightedCells = new Set<number>(),
+    tool,
+    onBlocksChange,
+    onDraftBlocksChange,
+    onShadedChange,
+    onArrowPathsChange,
+    onCommit,
+  } = props;
 
   const [pointerDown, setPointerDown] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
@@ -175,18 +192,30 @@ export default function SandboxBoard(props: Props) {
 
   const applyPaint = (idx: number, mode: PaintMode) => {
     const nextBlocks = new Set(blocks);
+    const nextDraftBlocks = new Set(draftBlocks);
     const nextShaded = new Set(shaded);
     if (mode === "block") {
       nextBlocks.add(idx);
+      nextDraftBlocks.delete(idx);
+      nextShaded.delete(idx);
+    } else if (mode === "draft") {
+      if (blocks.has(idx)) {
+        return;
+      }
+      nextDraftBlocks.add(idx);
+      nextBlocks.delete(idx);
       nextShaded.delete(idx);
     } else if (mode === "shaded") {
       nextShaded.add(idx);
       nextBlocks.delete(idx);
+      nextDraftBlocks.delete(idx);
     } else {
       nextBlocks.delete(idx);
+      nextDraftBlocks.delete(idx);
       nextShaded.delete(idx);
     }
     onBlocksChange(nextBlocks);
+    onDraftBlocksChange(nextDraftBlocks);
     onShadedChange(nextShaded);
   };
 
@@ -257,12 +286,24 @@ export default function SandboxBoard(props: Props) {
     if (tool === "arrow") {
       return "cell-preview-arrow";
     }
-    const mode = paintMode ?? (tool === "erase" ? "erase" : tool === "block" ? (blocks.has(idx) ? "erase" : "block") : shaded.has(idx) ? "erase" : "shaded");
+    const mode = paintMode
+      ?? (tool === "erase"
+        ? "erase"
+        : tool === "block"
+          ? (blocks.has(idx) ? "erase" : "block")
+          : tool === "draft"
+            ? (draftBlocks.has(idx) ? "erase" : "draft")
+            : shaded.has(idx)
+              ? "erase"
+              : "shaded");
     if (mode === "erase") {
       return "cell-preview-erase";
     }
     if (mode === "block") {
       return "cell-preview-block";
+    }
+    if (mode === "draft") {
+      return "cell-preview-draft";
     }
     return "cell-preview-shaded";
   };
@@ -386,15 +427,19 @@ export default function SandboxBoard(props: Props) {
           >
             {Array.from({ length: rows * cols }, (_, idx) => {
               const isBlock = blocks.has(idx);
+              const isDraftBlock = draftBlocks.has(idx);
               const isShaded = shaded.has(idx);
+              const isInvalid = highlightedCells.has(idx);
               const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
               const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
               const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
               const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
               const className = [
                 "cell",
-                isBlock ? "cell-filled" : "",
+                isBlock ? "cell-given-square" : "",
+                !isBlock && isDraftBlock ? "cell-filled" : "",
                 isShaded ? "cell-given-shade" : "",
+                isInvalid ? "cell-invalid" : "",
                 joinsShadedUp ? "cell-shaded-join-up" : "",
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",
@@ -448,6 +493,8 @@ export default function SandboxBoard(props: Props) {
                       mode = "erase";
                     } else if (tool === "block") {
                       mode = isBlock ? "erase" : "block";
+                    } else if (tool === "draft") {
+                      mode = isDraftBlock ? "erase" : "draft";
                     } else {
                       mode = isShaded ? "erase" : "shaded";
                     }

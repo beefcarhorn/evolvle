@@ -11,9 +11,7 @@ sys.path.insert(0, str(BACKEND))
 
 from app.evolmino_service import (  # noqa: E402
     _is_prev_plus_one_by_translation,
-    check_submission,
     generate_puzzle,
-    puzzle_to_payload,
 )
 from generate import make_checker, verify_unique  # noqa: E402
 from solver import EvolominoCP, SolveStatus  # noqa: E402
@@ -41,12 +39,6 @@ class GeneratedPuzzleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.puzzles = {seed: _generate(seed) for seed in SEEDS}
-
-    def test_solution_satisfies_rules(self):
-        for seed, p in self.puzzles.items():
-            payload = puzzle_to_payload(p, puzzle_id="t", source="test")
-            result = check_submission(payload, p.solution_cells, sorted(p.solution_cells))
-            self.assertTrue(result["correct"], (seed, result["issues"]))
 
     def test_puzzle_is_unique_fresh_model(self):
         for seed, p in self.puzzles.items():

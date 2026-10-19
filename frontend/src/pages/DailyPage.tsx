@@ -104,20 +104,41 @@ export default function DailyPage(props: Props) {
                 const outcome = props.stageSolveSeconds[index];
                 const solved = typeof outcome === "number";
                 const gaveUp = outcome === "gave_up";
+                const unlocked = index === 0 || props.stageSolveSeconds.slice(0, index).every((value) => typeof value === "number");
                 const label = entry.stageLabel || `${entry.rows}×${entry.cols}`;
                 const className = [
                   "daily-stage-pill",
                   isActive ? "daily-stage-pill-active" : "",
                   solved ? "daily-stage-pill-solved" : "",
                   gaveUp ? "daily-stage-pill-gave-up" : "",
+                  !unlocked ? "daily-stage-pill-locked" : "",
                 ]
                   .filter(Boolean)
                   .join(" ");
 
                 return (
-                  <button key={entry.puzzleId} type="button" className={className} onClick={() => props.onSelectStage(index)}>
+                  <button
+                    key={entry.puzzleId}
+                    type="button"
+                    className={className}
+                    onClick={() => props.onSelectStage(index)}
+                    disabled={!unlocked}
+                    aria-label={unlocked ? label : `${label} locked`}
+                  >
                     <span>{label}</span>
-                    <small>{solved ? formatDurationAdaptive(outcome) : gaveUp ? "X" : "--:--"}</small>
+                    {solved ? (
+                      <small>{formatDurationAdaptive(outcome)}</small>
+                    ) : gaveUp ? (
+                      <small>X</small>
+                    ) : unlocked ? (
+                      <small>--:--</small>
+                    ) : (
+                      <small className="daily-stage-pill-lock" title="Locked" aria-label="Locked">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                          <path d="M17 8h-1V6a4 4 0 1 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-6 7.73V17a1 1 0 1 0 2 0v-1.27a2 2 0 1 0-2 0ZM10 8V6a2 2 0 1 1 4 0v2h-4Z" />
+                        </svg>
+                      </small>
+                    )}
                   </button>
                 );
               })}

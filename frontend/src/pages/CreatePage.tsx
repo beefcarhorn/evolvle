@@ -1,7 +1,9 @@
+import { useMemo } from "react";
+
 import SandboxBoard from "../components/SandboxBoard";
 import CodeBox from "../components/CodeBox";
-
-type SandboxTool = "block" | "shaded" | "erase" | "arrow";
+import type { SandboxTool } from "../lib/appTypes";
+import type { ValidationIssue } from "../lib/types";
 
 type Props = {
   sandboxRows: string;
@@ -18,11 +20,16 @@ type Props = {
   setSandboxTool: (next: SandboxTool) => void;
   sandboxBlocks: Set<number>;
   setSandboxBlocks: (next: Set<number>) => void;
+  sandboxDraftBlocks: Set<number>;
+  setSandboxDraftBlocks: (next: Set<number>) => void;
   sandboxShaded: Set<number>;
   setSandboxShaded: (next: Set<number>) => void;
   sandboxArrows: number[][];
   setSandboxArrows: (next: number[][]) => void;
+  sandboxIssues: ValidationIssue[];
+  sandboxResult: string;
   onCreateSandbox: () => void;
+  onCheckSolution: () => void;
   latestCreateCode: string;
   onCopyCreateCode: () => void;
   onCopyCreateLink: () => void;
@@ -31,6 +38,7 @@ type Props = {
 
 const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
   { tool: "block", label: "Block", keybind: "B" },
+  { tool: "draft", label: "Draft", keybind: "D" },
   { tool: "shaded", label: "Shaded", keybind: "S" },
   { tool: "arrow", label: "Arrow", keybind: "A" },
   { tool: "erase", label: "Erase", keybind: "E" },
@@ -39,6 +47,15 @@ const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
 export default function CreatePage(props: Props) {
   const sandboxRowsError = props.sandboxRowsError ?? null;
   const sandboxColsError = props.sandboxColsError ?? null;
+  const highlightedCells = useMemo(() => {
+    const out = new Set<number>();
+    for (const issue of props.sandboxIssues) {
+      for (const cell of issue.cells) {
+        out.add(cell);
+      }
+    }
+    return out;
+  }, [props.sandboxIssues]);
 
   return (
     <section className="feature-page-shell">
@@ -104,10 +121,13 @@ export default function CreatePage(props: Props) {
               rows={props.sandboxRowsValue}
               cols={props.sandboxColsValue}
               blocks={props.sandboxBlocks}
+              draftBlocks={props.sandboxDraftBlocks}
               shaded={props.sandboxShaded}
               arrowPaths={props.sandboxArrows}
+              highlightedCells={highlightedCells}
               tool={props.sandboxTool}
               onBlocksChange={props.setSandboxBlocks}
+              onDraftBlocksChange={props.setSandboxDraftBlocks}
               onShadedChange={props.setSandboxShaded}
               onArrowPathsChange={props.setSandboxArrows}
               onCommit={props.onSandboxCommit}
@@ -119,6 +139,7 @@ export default function CreatePage(props: Props) {
           <button
             onClick={() => {
               props.setSandboxBlocks(new Set());
+              props.setSandboxDraftBlocks(new Set());
               props.setSandboxShaded(new Set());
               props.setSandboxArrows([]);
               props.onSandboxCommit();
@@ -126,8 +147,18 @@ export default function CreatePage(props: Props) {
           >
             Clear
           </button>
+          <button onClick={props.onCheckSolution}>Check Solution</button>
           <button onClick={props.onCreateSandbox}>Create Code</button>
         </div>
+
+        {props.sandboxResult && <div className="result">{props.sandboxResult}</div>}
+        {!!props.sandboxIssues.length && (
+          <ul className="validation-errors">
+            {props.sandboxIssues.map((issue, i) => (
+              <li key={`${issue.code}-${i}`}>{issue.message}</li>
+            ))}
+          </ul>
+        )}
 
         <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} onCopyLink={props.onCopyCreateLink} />
       </div>

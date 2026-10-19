@@ -16,7 +16,6 @@ from .daily_cache import (
     prewarm_cached_daily_entries,
 )
 from .evolmino_service import (
-    check_submission,
     decode_generated_puzzle_code,
     decode_manual_puzzle_code,
     encode_generated_puzzle_code,
@@ -334,71 +333,6 @@ def create_app() -> Flask:
 
         logger.info("[manual %s] encoded authored puzzle rows=%s cols=%s arrows=%s (stateless)", puzzle_id, rows, cols, len(arrow_paths))
         return out_payload
-
-    @app.post("/api/puzzle/check")
-    def puzzle_check():
-        payload = request.get_json(silent=True) or {}
-        puzzle_id = str(payload.get("puzzleId") or "").strip()
-        filled_cells = [int(x) for x in payload.get("filledCells", [])]
-
-        code_driven = bool(puzzle_id) and (
-            puzzle_id.startswith("pz1_")
-            or puzzle_id.startswith("pg1_")
-            or ":" not in puzzle_id
-        )
-
-        decoded_payload = decode_manual_puzzle_code(puzzle_id) if code_driven else None
-        generated_payload: dict | None = None
-        generated_solution_cells: set[int] = set()
-
-        if code_driven and decoded_payload is None and puzzle_id:
-            embedded_generated = decode_embedded_generated_code_payload(puzzle_id)
-            if embedded_generated is not None:
-                generated_payload, generated_solution_cells = embedded_generated
-
-        if code_driven and decoded_payload is None and generated_payload is None and puzzle_id:
-            requested_date = str(payload.get("date") or "").strip() or None
-            cached_entry = find_cached_daily_entry_by_puzzle_id(
-                daily_cache_path,
-                puzzle_id,
-                puzzle_date=requested_date,
-            )
-            if cached_entry is not None:
-                generated_payload = cached_entry["payload"]
-                generated_solution_cells = set(cached_entry["solution"])
-            else:
-                code_puzzle = build_generated_code_puzzle(puzzle_id, log_tag="check")
-                if code_puzzle is not None:
-                    generated_payload = puzzle_to_payload(code_puzzle, puzzle_id=puzzle_id, source="custom")
-                    generated_solution_cells = set(code_puzzle.solution_cells)
-
-        if decoded_payload is None and generated_payload is None:
-            puzzle_date = str(payload.get("date") or today_et_iso())
-            fallback_stages = daily_code_puzzles_for_date(puzzle_date)
-            if fallback_stages is None:
-                ensure_daily_cache_background(puzzle_date, days_ahead=2)
-                return {"error": "Daily puzzle is currently being generated, come back soon!"}, 503
-            if fallback_stages:
-                generated_payload = fallback_stages[min(1, len(fallback_stages) - 1)]["payload"]
-                generated_solution_cells = fallback_stages[min(1, len(fallback_stages) - 1)]["solution"]
-
-        if decoded_payload is None and generated_payload is None:
-            return {"error": "puzzle not found"}, 404
-
-        if generated_payload is not None:
-            puzzle_payload = generated_payload
-            solution_cells = generated_solution_cells
-            uses_rule_only_validation = not bool(solution_cells)
-        else:
-            puzzle_payload = decoded_payload
-            solution_cells = set()
-            uses_rule_only_validation = True
-
-        return check_submission(
-            puzzle_payload,
-            None if uses_rule_only_validation else solution_cells,
-            filled_cells,
-        )
 
     return app
 

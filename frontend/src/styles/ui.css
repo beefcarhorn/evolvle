@@ -164,6 +164,10 @@
   color: #b9cde6;
 }
 
+.daily-stage-pill:disabled {
+  cursor: not-allowed;
+}
+
 .daily-stage-pill small {
   color: #89a8ca;
   font-size: 0.72rem;
@@ -188,6 +192,25 @@
 
 .daily-stage-pill-gave-up small {
   color: #f0a6b8;
+}
+
+.daily-stage-pill-locked {
+  border-color: #3b4d62;
+  background: rgba(11, 18, 28, 0.82);
+  color: #8397b1;
+}
+
+.daily-stage-pill-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #7f95af;
+}
+
+.daily-stage-pill-lock svg {
+  width: 0.86rem;
+  height: 0.86rem;
+  fill: currentColor;
 }
 
 .daily-stage-board-frame {

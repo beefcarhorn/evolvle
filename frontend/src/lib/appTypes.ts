@@ -1,8 +1,9 @@
-export type SandboxTool = "block" | "shaded" | "erase" | "arrow";
+export type SandboxTool = "block" | "draft" | "shaded" | "erase" | "arrow";
 export type StageOutcome = number | "gave_up" | null;
 
 export type SandboxSnapshot = {
   blocks: number[];
+  draftBlocks: number[];
   shaded: number[];
   arrows: number[][];
 };

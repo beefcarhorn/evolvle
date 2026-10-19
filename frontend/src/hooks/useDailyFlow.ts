@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { checkPuzzle, fetchPuzzleSolution, fetchTodayPuzzle } from "../lib/api";
+import { fetchPuzzleSolution, fetchTodayPuzzle } from "../lib/api";
 import type { LocalDailyHistoryEntry, LocalDailyProgress, StageOutcome } from "../lib/appTypes";
 import {
   formatIsoDateInEastern,
@@ -13,6 +13,7 @@ import {
   todayEasternIso,
 } from "../lib/appUtils";
 import { copyTextToClipboard } from "../lib/clipboard";
+import { checkSubmission } from "../lib/boardValidation";
 import { formatDurationAdaptive } from "../lib/time";
 import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "../lib/types";
 import { DAILY_HISTORY_KEY, dailyProgressKey, readJson, writeJson } from "../lib/storage";
@@ -27,9 +28,9 @@ type Params = {
 const today = todayEasternIso();
 
 const SOLVE_TIME_TIERS: ReadonlyArray<{ maxSeconds: number; emoji: string }> = [
-  { maxSeconds: 30, emoji: "🚀" },
-  { maxSeconds: 60, emoji: "⚡" },
-  { maxSeconds: 2 * 60, emoji: "🔥" },
+  { maxSeconds: 30, emoji: "⚡" },
+  { maxSeconds: 60, emoji: "🚀" },
+  { maxSeconds: 2 * 60, emoji: "🚗" },
   { maxSeconds: 5 * 60, emoji: "🏃" },
   { maxSeconds: 10 * 60, emoji: "🚶" },
   { maxSeconds: 20 * 60, emoji: "🐢" },
@@ -63,6 +64,9 @@ export function useDailyFlow(params: Params) {
   const [lastSolveSeconds, setLastSolveSeconds] = useState<number | null>(null);
   const [dailyUnavailableMessage, setDailyUnavailableMessage] = useState<string>("");
   const [shareResultBusy, setShareResultBusy] = useState(false);
+  const dailySolutionCacheRef = useRef<Map<string, Set<number> | null>>(new Map());
+  const dailySolutionPendingRef = useRef<Map<string, Promise<Set<number> | null>>>(new Map());
+  const dailyAutoSubmitRef = useRef(false);
 
   const dailyPuzzle = dailyChallenge?.stages[dailyActiveStageIndex] ?? null;
   const dailyFilled = dailyFilledByStage[dailyActiveStageIndex] ?? new Set<number>();
@@ -105,6 +109,38 @@ export function useDailyFlow(params: Params) {
     setDailyStatusLoading(false);
     setWinModalOpen(false);
     setLastSolveSeconds(null);
+    dailySolutionCacheRef.current.clear();
+    dailySolutionPendingRef.current.clear();
+    dailyAutoSubmitRef.current = false;
+  }
+
+  async function getDailySolutionCells(puzzleId: string): Promise<Set<number> | null> {
+    const cached = dailySolutionCacheRef.current.get(puzzleId);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const pending = dailySolutionPendingRef.current.get(puzzleId);
+    if (pending) {
+      return pending;
+    }
+
+    const request = (async () => {
+      try {
+        const response = await fetchPuzzleSolution(puzzleId);
+        const solved = new Set(response.filledCells);
+        dailySolutionCacheRef.current.set(puzzleId, solved);
+        return solved;
+      } catch {
+        dailySolutionCacheRef.current.set(puzzleId, null);
+        return null;
+      } finally {
+        dailySolutionPendingRef.current.delete(puzzleId);
+      }
+    })();
+
+    dailySolutionPendingRef.current.set(puzzleId, request);
+    return request;
   }
 
   async function hydrateDailyProgress() {
@@ -211,6 +247,15 @@ export function useDailyFlow(params: Params) {
   }, [dailyChallenge?.challengeId]);
 
   useEffect(() => {
+    if (!dailyChallenge?.stages.length) {
+      return;
+    }
+    for (const stage of dailyChallenge.stages) {
+      void getDailySolutionCells(stage.puzzleId);
+    }
+  }, [dailyChallenge?.challengeId]);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       setDailyClockTick((value) => value + 1);
     }, 1000);
@@ -281,104 +326,158 @@ export function useDailyFlow(params: Params) {
     }
   }
 
-  async function checkSession(
-    puzzle: PuzzlePayload | null,
-    filled: Set<number>,
-    setIssues: (next: ValidationIssue[]) => void,
-    setResult: (next: string) => void,
-    onCorrect?: () => Promise<void>
-  ) {
-    if (!puzzle) {
+  function completeCurrentDailyStage(solveSeconds: number, solvedSet: Set<number>) {
+    if (!dailyPuzzle || !dailyChallenge || dailyStageSolveSeconds[dailyActiveStageIndex] !== null) {
       return;
     }
-    try {
-      const res = await checkPuzzle(puzzle.puzzleId, Array.from(filled));
-      if (res.correct) {
-        setIssues([]);
-        setResult("✅ Correct solution!");
-        if (onCorrect) {
-          await onCorrect();
-        }
-      } else {
-        setResult("❌ Not solved yet. Fix highlighted issue.");
-        const simplified = simplifyIssues(
-          res.issues.length ? res.issues : [{ code: "count_mismatch", message: "Incorrect square count.", cells: [] }]
-        );
-        setIssues(simplified);
+
+    setActiveDailyIssues([]);
+    setActiveDailyResult("");
+    setDailyStageSolveSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value)));
+    setDailyFilledByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solvedSet : value)));
+
+    const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value));
+    const solvedAll = nextStageTimes.every((value) => isStageSolved(value));
+    const finishedAll = nextStageTimes.every((value) => value !== null);
+    const finalTotal = solvedAll ? solvedStageSecondsTotal(nextStageTimes) : null;
+    const completedElapsedSeconds = solvedAll || finishedAll
+      ? (dailyChallengeStartedAtMs !== null
+        ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
+        : finalTotal ?? solvedStageSecondsTotal(nextStageTimes))
+      : null;
+
+    const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
+    const nextStageSolutions = dailyChallenge.stages.map((_, index) => {
+      if (index === dailyActiveStageIndex) {
+        return Array.from(solvedSet);
       }
-    } catch (err) {
-      showError((err as Error).message);
+      return existingProgress?.stageSolutions[index] ?? null;
+    });
+    writeJson(dailyProgressKey(activeDailyDate), {
+      challengeId: dailyChallenge.challengeId,
+      startedAtMs: dailyChallengeStartedAtMs,
+      finishedElapsedSeconds: completedElapsedSeconds,
+      stageStartedAtMs: dailyStageStartedAtMs,
+      stageSolveSeconds: nextStageTimes,
+      stageSolutions: nextStageSolutions,
+    } satisfies LocalDailyProgress);
+
+    if (solvedAll && completedElapsedSeconds !== null) {
+      const history = readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? [];
+      const filtered = history.filter((entry) => entry.date !== activeDailyDate);
+      const nextHistory = [
+        ...filtered,
+        {
+          date: activeDailyDate,
+          challengeId: dailyChallenge.challengeId,
+          stageSolveSeconds: nextStageTimes,
+          totalSolveSeconds: completedElapsedSeconds,
+        },
+      ].sort((a, b) => a.date.localeCompare(b.date));
+      writeJson(DAILY_HISTORY_KEY, nextHistory);
+    }
+
+    if (solvedAll && completedElapsedSeconds !== null) {
+      setLastSolveSeconds(completedElapsedSeconds);
+      setDailySolvedSeconds(completedElapsedSeconds);
+      setDailyFinishedElapsedSeconds(completedElapsedSeconds);
+      setWinModalOpen(true);
+    } else if (finishedAll) {
+      setLastSolveSeconds(null);
+      setDailySolvedSeconds(null);
+      setDailyFinishedElapsedSeconds(completedElapsedSeconds);
+      setActiveDailyResult("Challenge ended with at least one give up. Share result to post your X.");
+    } else {
+      goToNextDailyStageAuto(nextStageTimes);
     }
   }
 
   async function onCheckDaily() {
-    await checkSession(dailyPuzzle, dailyFilled, setActiveDailyIssues, setActiveDailyResult, async () => {
-      if (!dailyPuzzle || !dailyChallenge) {
-        return;
-      }
+    if (!dailyPuzzle || !dailyChallenge) {
+      return;
+    }
 
+    const solutionCells = await getDailySolutionCells(dailyPuzzle.puzzleId);
+    if (!solutionCells) {
+      showError("Could not validate solution right now.");
+      return;
+    }
+
+    const validation = checkSubmission({
+      rows: dailyPuzzle.rows,
+      cols: dailyPuzzle.cols,
+      givenSquares: dailyPuzzle.givenSquares,
+      givenShaded: dailyPuzzle.givenShaded,
+      arrowPaths: dailyPuzzle.arrowPaths,
+    }, solutionCells, Array.from(dailyFilled));
+
+    if (validation.correct) {
+      setActiveDailyIssues([]);
+      setActiveDailyResult("✅ Correct solution!");
       const solveSeconds = stageSolveSecondsAt(dailyActiveStageIndex);
-      setActiveDailyResult("");
-      setDailyStageSolveSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value)));
-      const solvedSet = new Set(dailyFilled);
-      setDailyFilledByStage((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? solvedSet : value)));
+      completeCurrentDailyStage(solveSeconds, new Set(dailyFilled));
+      return;
+    }
 
-      const nextStageTimes = dailyStageSolveSeconds.map((value, index) => (index === dailyActiveStageIndex ? solveSeconds : value));
-      const solvedAll = nextStageTimes.every((value) => isStageSolved(value));
-      const finishedAll = nextStageTimes.every((value) => value !== null);
-      const finalTotal = solvedAll ? solvedStageSecondsTotal(nextStageTimes) : null;
-      const completedElapsedSeconds = solvedAll || finishedAll
-        ? (dailyChallengeStartedAtMs !== null
-          ? Math.max(0, Math.floor((Date.now() - dailyChallengeStartedAtMs) / 1000))
-          : finalTotal ?? solvedStageSecondsTotal(nextStageTimes))
-        : null;
-
-      const existingProgress = readJson<LocalDailyProgress>(dailyProgressKey(activeDailyDate));
-      const nextStageSolutions = dailyChallenge.stages.map((_, index) => {
-        if (index === dailyActiveStageIndex) {
-          return Array.from(solvedSet);
-        }
-        return existingProgress?.stageSolutions[index] ?? null;
-      });
-      writeJson(dailyProgressKey(activeDailyDate), {
-        challengeId: dailyChallenge.challengeId,
-        startedAtMs: dailyChallengeStartedAtMs,
-        finishedElapsedSeconds: completedElapsedSeconds,
-        stageStartedAtMs: dailyStageStartedAtMs,
-        stageSolveSeconds: nextStageTimes,
-        stageSolutions: nextStageSolutions,
-      } satisfies LocalDailyProgress);
-
-      if (solvedAll && completedElapsedSeconds !== null) {
-        const history = readJson<LocalDailyHistoryEntry[]>(DAILY_HISTORY_KEY) ?? [];
-        const filtered = history.filter((entry) => entry.date !== activeDailyDate);
-        const nextHistory = [
-          ...filtered,
-          {
-            date: activeDailyDate,
-            challengeId: dailyChallenge.challengeId,
-            stageSolveSeconds: nextStageTimes,
-            totalSolveSeconds: completedElapsedSeconds,
-          },
-        ].sort((a, b) => a.date.localeCompare(b.date));
-        writeJson(DAILY_HISTORY_KEY, nextHistory);
-      }
-
-      if (solvedAll && completedElapsedSeconds !== null) {
-        setLastSolveSeconds(completedElapsedSeconds);
-        setDailySolvedSeconds(completedElapsedSeconds);
-        setDailyFinishedElapsedSeconds(completedElapsedSeconds);
-        setWinModalOpen(true);
-      } else if (finishedAll) {
-        setLastSolveSeconds(null);
-        setDailySolvedSeconds(null);
-        setDailyFinishedElapsedSeconds(completedElapsedSeconds);
-        setActiveDailyResult("Challenge ended with at least one give up. Share result to post your X.");
-      } else {
-        goToNextDailyStageAuto(nextStageTimes);
-      }
-    });
+    setActiveDailyResult("❌ Not solved yet. Fix highlighted issue.");
+    const simplified = simplifyIssues(
+      validation.issues.length ? validation.issues : [{ code: "count_mismatch", message: "Incorrect square count.", cells: [] }]
+    );
+    setActiveDailyIssues(simplified);
   }
+
+  useEffect(() => {
+    if (!dailyPuzzle || !dailyChallenge || !dailyHasStarted || dailyStatusLoading || dailyChallengeFinished) {
+      return;
+    }
+    if (dailyStageSolveSeconds[dailyActiveStageIndex] !== null) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const solutionCells = await getDailySolutionCells(dailyPuzzle.puzzleId);
+        if (cancelled || dailyAutoSubmitRef.current) {
+          return;
+        }
+
+        const validation = checkSubmission({
+          rows: dailyPuzzle.rows,
+          cols: dailyPuzzle.cols,
+          givenSquares: dailyPuzzle.givenSquares,
+          givenShaded: dailyPuzzle.givenShaded,
+          arrowPaths: dailyPuzzle.arrowPaths,
+        }, solutionCells, Array.from(dailyFilled));
+
+        if (!validation.correct) {
+          return;
+        }
+
+        dailyAutoSubmitRef.current = true;
+        try {
+          const solveSeconds = stageSolveSecondsAt(dailyActiveStageIndex);
+          completeCurrentDailyStage(solveSeconds, new Set(dailyFilled));
+        } finally {
+          dailyAutoSubmitRef.current = false;
+        }
+      })();
+    }, 100);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    dailyPuzzle?.puzzleId,
+    dailyFilled,
+    dailyHasStarted,
+    dailyStatusLoading,
+    dailyChallengeFinished,
+    dailyActiveStageIndex,
+    dailyStageSolveSeconds,
+    dailyChallenge?.challengeId,
+  ]);
 
   async function onStartDailyTimer() {
     if (!dailyChallenge || !dailyPuzzle) {

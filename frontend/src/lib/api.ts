@@ -1,5 +1,4 @@
 import type {
-  CheckResponse,
   DailyChallengePayload,
   PuzzlePayload,
   PuzzleSolutionPayload,
@@ -75,9 +74,3 @@ export function createManualPuzzle(params: {
   });
 }
 
-export function checkPuzzle(puzzleId: string, filledCells: number[]): Promise<CheckResponse> {
-  return request<CheckResponse>("/api/puzzle/check", {
-    method: "POST",
-    body: JSON.stringify({ puzzleId, filledCells }),
-  });
-}
