@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import NotchCorners from "./NotchCorners";
 
 type Tool = "block" | "draft" | "shaded" | "erase" | "arrow";
 
@@ -351,6 +352,14 @@ export default function SandboxBoard(props: Props) {
     }
   };
 
+  const isSolid = (r: number, c: number): boolean => {
+    if (r < 0 || c < 0 || r >= rows || c >= cols) {
+      return false;
+    }
+    const i = r * cols + c;
+    return !shaded.has(i) && (blocks.has(i) || draftBlocks.has(i));
+  };
+
   return (
     <div className="board-scale-host" ref={hostRef}>
       <div className="board-scale-shell" style={boardScaleStyle}>
@@ -430,10 +439,21 @@ export default function SandboxBoard(props: Props) {
               const isDraftBlock = draftBlocks.has(idx);
               const isShaded = shaded.has(idx);
               const isInvalid = highlightedCells.has(idx);
+              const joinsFilledUp = !isShaded && idx >= cols && !shaded.has(idx - cols) && (blocks.has(idx - cols) || draftBlocks.has(idx - cols));
+              const joinsFilledRight = !isShaded && (idx % cols) < cols - 1 && !shaded.has(idx + 1) && (blocks.has(idx + 1) || draftBlocks.has(idx + 1));
+              const joinsFilledDown = !isShaded && idx < rows * cols - cols && !shaded.has(idx + cols) && (blocks.has(idx + cols) || draftBlocks.has(idx + cols));
+              const joinsFilledLeft = !isShaded && (idx % cols) > 0 && !shaded.has(idx - 1) && (blocks.has(idx - 1) || draftBlocks.has(idx - 1));
               const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
               const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
               const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
               const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
+              const row = Math.floor(idx / cols);
+              const col = idx % cols;
+              const isSolidCell = !isShaded && (isBlock || isDraftBlock);
+              const notchTL = isSolidCell && joinsFilledUp && joinsFilledLeft && !isSolid(row - 1, col - 1);
+              const notchTR = isSolidCell && joinsFilledUp && joinsFilledRight && !isSolid(row - 1, col + 1);
+              const notchBL = isSolidCell && joinsFilledDown && joinsFilledLeft && !isSolid(row + 1, col - 1);
+              const notchBR = isSolidCell && joinsFilledDown && joinsFilledRight && !isSolid(row + 1, col + 1);
               const className = [
                 "cell",
                 isBlock ? "cell-given-square" : "",
@@ -444,6 +464,10 @@ export default function SandboxBoard(props: Props) {
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",
                 joinsShadedLeft ? "cell-shaded-join-left" : "",
+                joinsFilledUp ? "cell-filled-join-up" : "",
+                joinsFilledRight ? "cell-filled-join-right" : "",
+                joinsFilledDown ? "cell-filled-join-down" : "",
+                joinsFilledLeft ? "cell-filled-join-left" : "",
                 previewClass(idx),
               ]
                 .filter(Boolean)
@@ -510,6 +534,9 @@ export default function SandboxBoard(props: Props) {
                   data-cell-index={idx}
                 >
                   <span className="cell-inner" />
+                  {(notchTL || notchTR || notchBL || notchBR) && (
+                    <NotchCorners tl={notchTL} tr={notchTR} bl={notchBL} br={notchBR} />
+                  )}
                 </button>
               );
             })}

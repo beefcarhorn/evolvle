@@ -152,50 +152,103 @@
   fill: #ffd48e;
 }
 
+/* ---------- Cells ---------- */
+
 .cell {
+  --grid: #2c3f56;
+  --cell-bg: #0d1825;
+  --bd: transparent;     /* block outline colour */
+  --fill: transparent;   /* block fill (opaque on purpose) */
+  --glow-a: 0;           /* glow strength on open sides */
+  --join-up: 0;
+  --join-right: 0;
+  --join-down: 0;
+  --join-left: 0;
+
+  position: relative;
   width: 42px;
   height: 42px;
-  border: 1px solid #2c3f56;
+  border: 1px solid var(--grid);
   border-radius: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0d1825;
+  background: var(--cell-bg);
   padding: 0;
   appearance: none;
   transition: box-shadow 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 
+/* ---------- The block body ----------
+   Nominal block = 32px square (5px margin inside the 42px cell).
+   A joined side reaches past the cell edge by 0.5px so neighbours overlap
+   with no seam; border width on that side goes to 0 (no mitred corners). */
+
 .cell-inner {
-  display: block;
-  width: 31px;
-  height: 31px;
-  border-radius: 3px;
-  border: 2px solid transparent;
-  background: transparent;
+  --r: 3px;       /* outer corner radius */
+  --b: 2px;       /* border width */
+  --inset: 4px;   /* padding-box edge -> block edge */
+  --reach: 5.5px; /* inset + 1px cell border + 0.5px overlap */
+  --glow: 84 171 231;
+
+  position: absolute;
+  top: calc(var(--inset) - var(--reach) * var(--join-up));
+  right: calc(var(--inset) - var(--reach) * var(--join-right));
+  bottom: calc(var(--inset) - var(--reach) * var(--join-down));
+  left: calc(var(--inset) - var(--reach) * var(--join-left));
   box-sizing: border-box;
-  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+
+  border-style: solid;
+  border-color: var(--bd);
+  border-top-width: calc(var(--b) * (1 - var(--join-up)));
+  border-right-width: calc(var(--b) * (1 - var(--join-right)));
+  border-bottom-width: calc(var(--b) * (1 - var(--join-down)));
+  border-left-width: calc(var(--b) * (1 - var(--join-left)));
+
+  border-top-left-radius: calc(var(--r) * (1 - min(1, var(--join-up) + var(--join-left))));
+  border-top-right-radius: calc(var(--r) * (1 - min(1, var(--join-up) + var(--join-right))));
+  border-bottom-right-radius: calc(var(--r) * (1 - min(1, var(--join-down) + var(--join-right))));
+  border-bottom-left-radius: calc(var(--r) * (1 - min(1, var(--join-down) + var(--join-left))));
+
+  background-color: var(--fill);
+
+  /* glow only on sides that are not joined */
+  box-shadow:
+    0 -3px 6px -3px rgb(var(--glow) / calc(var(--glow-a) * (1 - var(--join-up)))),
+    3px 0 6px -3px rgb(var(--glow) / calc(var(--glow-a) * (1 - var(--join-right)))),
+    0 3px 6px -3px rgb(var(--glow) / calc(var(--glow-a) * (1 - var(--join-down)))),
+    -3px 0 6px -3px rgb(var(--glow) / calc(var(--glow-a) * (1 - var(--join-left))));
+
+  transition-property: top, right, bottom, left, border-width, border-radius, border-color, background-color, box-shadow;
+  transition-duration: 170ms, 170ms, 170ms, 170ms, 170ms, 160ms, 140ms, 140ms, 140ms;
+  transition-timing-function: ease;
 }
+
+/* ---------- States ---------- */
 
 .cell-filled {
-  border-color: #3f5770;
-}
-
-.cell-filled .cell-inner {
-  border-color: #69c5ff;
-  background: rgb(84 171 231 / 10%);
-  box-shadow: inset 0 0 0 1px rgb(18 56 84 / 90%), 0 0 8px rgb(84 171 231 / 24%);
+  --bd: #69c5ff;
+  --fill: #142738;
+  --glow-a: 0.24;
 }
 
 .cell-given-square {
-  border-color: #54667a;
+  --bd: #9caab8;
+  --fill: #1d2937;
+  --glow-a: 0;
 }
 
-.cell-given-square .cell-inner {
-  border-color: #9caab8;
-  background: rgb(149 166 183 / 12%);
-  box-shadow: inset 0 0 0 1px rgb(69 85 101 / 95%);
+.cell-invalid {
+  --bd: #ff8aa4;
+  --glow-a: 0;
 }
+
+.cell-given-square.cell-invalid {
+  --bd: #ffc2d6;
+  --fill: #2a2635;
+}
+
+/* ---------- Given shaded cells ---------- */
 
 .cell-given-shade {
   border-color: #4a5c71;
@@ -203,118 +256,114 @@
 }
 
 .cell-given-shade .cell-inner {
-  width: 100%;
-  height: 100%;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   border-radius: 0;
-  border-color: transparent;
-  background: #6c7f95;
+  background-color: #6c7f95;
   box-shadow: none;
 }
 
-.cell-given-shade.cell-shaded-join-up {
-  border-top-color: #6c7f95;
-}
+.cell-given-shade.cell-shaded-join-up { border-top-color: #6c7f95; }
+.cell-given-shade.cell-shaded-join-right { border-right-color: #6c7f95; }
+.cell-given-shade.cell-shaded-join-down { border-bottom-color: #6c7f95; }
+.cell-given-shade.cell-shaded-join-left { border-left-color: #6c7f95; }
 
-.cell-given-shade.cell-shaded-join-right {
-  border-right-color: #6c7f95;
-}
-
-.cell-given-shade.cell-shaded-join-down {
-  border-bottom-color: #6c7f95;
-}
-
-.cell-given-shade.cell-shaded-join-left {
-  border-left-color: #6c7f95;
-}
-
-.cell-given-shade.cell-invalid {
-  border-color: #a35d78;
-}
+.cell-given-shade.cell-invalid { border-color: #a35d78; }
 
 .cell-given-shade.cell-invalid .cell-inner {
   border-color: #ff9fbd;
-  background: #8f4e67;
+  background-color: #8f4e67;
   box-shadow: inset 0 0 0 1px rgb(105 57 76 / 95%);
 }
 
-.cell-given-shade.cell-invalid.cell-shaded-join-up {
-  border-top-color: #8f4e67;
-}
+.cell-given-shade.cell-invalid.cell-shaded-join-up { border-top-color: #8f4e67; }
+.cell-given-shade.cell-invalid.cell-shaded-join-right { border-right-color: #8f4e67; }
+.cell-given-shade.cell-invalid.cell-shaded-join-down { border-bottom-color: #8f4e67; }
+.cell-given-shade.cell-invalid.cell-shaded-join-left { border-left-color: #8f4e67; }
 
-.cell-given-shade.cell-invalid.cell-shaded-join-right {
-  border-right-color: #8f4e67;
-}
-
-.cell-given-shade.cell-invalid.cell-shaded-join-down {
-  border-bottom-color: #8f4e67;
-}
-
-.cell-given-shade.cell-invalid.cell-shaded-join-left {
-  border-left-color: #8f4e67;
-}
+/* ---------- Hover / paint previews (sandbox) ---------- */
 
 .cell-preview-block {
-  border-color: #617593;
-}
-
-.cell-preview-block .cell-inner {
-  border-color: #bccde0;
+  --bd: #bccde0;
+  --fill: #1f2d3b;
+  --glow-a: 0.08;
 }
 
 .cell-preview-draft {
-  border-color: #5a7390;
+  --bd: #9fd8ff;
+  --fill: #173247;
+  --glow-a: 0.2;
 }
 
-.cell-preview-draft .cell-inner {
-  border-color: #9fd8ff;
+.cell-preview-erase {
+  --bd: #ff8ea5;
+  --fill: #311f2a;
+  --glow-a: 0;
+}
+
+.cell-preview-arrow {
+  --bd: #f5be65;
+  --fill: #352814;
+  --glow-a: 0;
 }
 
 .cell-preview-shaded {
   border-color: #617593;
+  background: #5f7287;
 }
 
 .cell-preview-shaded .cell-inner {
-  border-color: #bccde0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 0;
+  border-color: transparent;
+  background-color: #5f7287;
+  box-shadow: none;
 }
 
-.cell-preview-erase {
-  border-color: #9d4c63;
+/* ---------- Joins (also hide the grid line on the shared side) ---------- */
+
+.cell-filled.cell-filled-join-up,
+.cell-given-square.cell-filled-join-up    { --join-up: 1; }
+.cell-filled.cell-filled-join-right,
+.cell-given-square.cell-filled-join-right { --join-right: 1; }
+.cell-filled.cell-filled-join-down,
+.cell-given-square.cell-filled-join-down  { --join-down: 1; }
+.cell-filled.cell-filled-join-left,
+.cell-given-square.cell-filled-join-left  { --join-left: 1; }
+
+.cell-filled-join-up .cell-inner,
+.cell-filled-join-right .cell-inner,
+.cell-filled-join-down .cell-inner,
+.cell-filled-join-left .cell-inner {
+  animation: merge-fluid 180ms ease-out;
 }
 
-.cell-preview-erase .cell-inner {
-  border-color: #ff8ea5;
+/* ---------- Inside (concave) corners ----------
+   Overlay is 44x44, pixel-aligned, centred on the cell. Coordinates below are
+   in overlay px: block edges sit at 6 and 38. Each corner is an 8x8 patch:
+     1. erase the square the joined rectangle would otherwise fill
+     2. quarter-ring: 3px radius arc + 2px border (centre 3px diagonally out)
+     3. two straight border stubs that join the arc to the neighbours
+   Layer order per corner: ring, stub, stub, erase (first = on top). */
+
+.cell-notch-svg {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  overflow: visible;
 }
 
-.cell-preview-arrow {
-  border-color: #866538;
-}
-
-.cell-preview-arrow .cell-inner {
-  border-color: #f5be65;
-}
-
-.cell-invalid {
-  border-color: #b96b84;
-}
-
-.cell-invalid .cell-inner {
-  border-color: #ff8aa4;
-  box-shadow: inset 0 0 0 1px rgb(116 42 62 / 95%);
-}
-
-.cell-filled.cell-invalid {
-  border-color: #b96b84;
-}
-
-.cell-given-square.cell-invalid {
-  border-color: #b98a98;
-}
-
-.cell-given-square.cell-invalid .cell-inner {
-  border-color: #ffc2d6;
-  background: rgb(181 104 132 / 17%);
-  box-shadow: inset 0 0 0 1px rgb(130 72 93 / 95%);
-}
+.notch-erase { fill: var(--cell-bg); }
+.notch-grid  { fill: var(--grid); }
+.notch-ring  { fill: var(--bd); }
 
 .actions {
   display: flex;
@@ -324,4 +373,18 @@
 
 .actions-centered {
   justify-content: center;
+}
+
+@keyframes merge-fluid {
+  0% {
+    filter: saturate(1.1) brightness(1.06);
+  }
+
+  65% {
+    filter: saturate(1.18) brightness(1.11);
+  }
+
+  100% {
+    filter: saturate(1) brightness(1);
+  }
 }
