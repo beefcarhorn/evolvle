@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import BlockCanvas from "./BlockCanvas";
+import { CELL, type BlockStyleKey } from "../lib/blockRender";
 
 type Tool = "block" | "draft" | "shaded" | "erase" | "arrow";
 
@@ -10,6 +12,7 @@ type Props = {
   shaded: Set<number>;
   arrowPaths: number[][];
   highlightedCells?: Set<number>;
+  highlightedArrows?: Set<number>;
   tool: Tool;
   onBlocksChange: (next: Set<number>) => void;
   onDraftBlocksChange: (next: Set<number>) => void;
@@ -18,9 +21,16 @@ type Props = {
   onCommit?: () => void;
 };
 
-const CELL = 42;
-
 type PaintMode = "block" | "draft" | "shaded" | "erase";
+
+const EMPTY_CELLS = new Set<number>();
+
+const PREVIEW_BLOCK_STYLES: Record<string, BlockStyleKey> = {
+  "cell-preview-block": "preview-block",
+  "cell-preview-draft": "preview-draft",
+  "cell-preview-erase": "preview-erase",
+  "cell-preview-arrow": "preview-arrow",
+};
 
 function adjacent(a: number, b: number, cols: number): boolean {
   const ar = Math.floor(a / cols);
@@ -46,7 +56,8 @@ export default function SandboxBoard(props: Props) {
     draftBlocks,
     shaded,
     arrowPaths,
-    highlightedCells = new Set<number>(),
+    highlightedCells = EMPTY_CELLS,
+    highlightedArrows = EMPTY_CELLS,
     tool,
     onBlocksChange,
     onDraftBlocksChange,
@@ -172,19 +183,28 @@ export default function SandboxBoard(props: Props) {
   const draftHead = draftArrow.length ? draftArrow[draftArrow.length - 1] : null;
 
   const polylines = useMemo(() => {
-    return displayArrowPaths
-      .filter((path) => path.length >= 2)
-      .map((path, i) => {
-        const points = path
-          .map((idx) => {
-            const r = Math.floor(idx / cols);
-            const c = idx % cols;
-            return `${c * CELL + CELL / 2},${r * CELL + CELL / 2}`;
-          })
-          .join(" ");
-        return <polyline key={`sp-${i}`} points={points} className="arrow-line" markerEnd="url(#sandbox-arrowhead)" />;
-      });
-  }, [cols, displayArrowPaths]);
+    return displayArrowPaths.map((path, i) => {
+      if (path.length < 2) {
+        return null;
+      }
+      const points = path
+        .map((idx) => {
+          const r = Math.floor(idx / cols);
+          const c = idx % cols;
+          return `${c * CELL + CELL / 2},${r * CELL + CELL / 2}`;
+        })
+        .join(" ");
+      const invalid = highlightedArrows.has(i);
+      return (
+        <polyline
+          key={`sp-${i}`}
+          points={points}
+          className={invalid ? "arrow-line arrow-line-invalid" : "arrow-line"}
+          markerEnd={invalid ? "url(#sandbox-arrowhead-invalid)" : "url(#sandbox-arrowhead)"}
+        />
+      );
+    });
+  }, [cols, displayArrowPaths, highlightedArrows]);
 
   const isOccupiedByOtherArrow = (idx: number): boolean => {
     return arrowPaths.some((path, index) => index !== editArrowIndex && path.includes(idx));
@@ -351,6 +371,26 @@ export default function SandboxBoard(props: Props) {
     }
   };
 
+  const hoverPreview = hoveredIndex === null ? "" : previewClass(hoveredIndex);
+
+  const blockCells = useMemo(
+    () =>
+      Array.from({ length: rows * cols }, (_, idx): BlockStyleKey | null => {
+        if (shaded.has(idx) || !(blocks.has(idx) || draftBlocks.has(idx))) {
+          return null;
+        }
+        if (idx === hoveredIndex && hoverPreview) {
+          return PREVIEW_BLOCK_STYLES[hoverPreview] ?? null;
+        }
+        const invalid = highlightedCells.has(idx);
+        if (blocks.has(idx)) {
+          return invalid ? "given-invalid" : "given";
+        }
+        return invalid ? "player-invalid" : "player";
+      }),
+    [rows, cols, shaded, blocks, draftBlocks, highlightedCells, hoveredIndex, hoverPreview],
+  );
+
   return (
     <div className="board-scale-host" ref={hostRef}>
       <div className="board-scale-shell" style={boardScaleStyle}>
@@ -370,6 +410,9 @@ export default function SandboxBoard(props: Props) {
             <defs>
               <marker id="sandbox-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
                 <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head" />
+              </marker>
+              <marker id="sandbox-arrowhead-invalid" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head arrow-head-invalid" />
               </marker>
             </defs>
             {polylines}
@@ -430,12 +473,21 @@ export default function SandboxBoard(props: Props) {
               const isDraftBlock = draftBlocks.has(idx);
               const isShaded = shaded.has(idx);
               const isInvalid = highlightedCells.has(idx);
-              const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
-              const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
-              const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
-              const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
+              const edgeUp = idx < cols;
+              const edgeRight = idx % cols === cols - 1;
+              const edgeDown = idx >= rows * cols - cols;
+              const edgeLeft = idx % cols === 0;
+              // The board edge counts as a join so shaded cells there have no outer outline.
+              const joinsShadedUp = isShaded && (edgeUp || shaded.has(idx - cols));
+              const joinsShadedRight = isShaded && (edgeRight || shaded.has(idx + 1));
+              const joinsShadedDown = isShaded && (edgeDown || shaded.has(idx + cols));
+              const joinsShadedLeft = isShaded && (edgeLeft || shaded.has(idx - 1));
               const className = [
                 "cell",
+                edgeUp ? "cell-edge-up" : "",
+                edgeRight ? "cell-edge-right" : "",
+                edgeDown ? "cell-edge-down" : "",
+                edgeLeft ? "cell-edge-left" : "",
                 isBlock ? "cell-given-square" : "",
                 !isBlock && isDraftBlock ? "cell-filled" : "",
                 isShaded ? "cell-given-shade" : "",
@@ -444,7 +496,7 @@ export default function SandboxBoard(props: Props) {
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",
                 joinsShadedLeft ? "cell-shaded-join-left" : "",
-                previewClass(idx),
+                idx === hoveredIndex ? hoverPreview : "",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -509,10 +561,11 @@ export default function SandboxBoard(props: Props) {
                   onContextMenu={(event) => event.preventDefault()}
                   data-cell-index={idx}
                 >
-                  <span className="cell-inner" />
+                  {blockCells[idx] === null && <span className="cell-inner" />}
                 </button>
               );
             })}
+            <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
         </div>
       </div>

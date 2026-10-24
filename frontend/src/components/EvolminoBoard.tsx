@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import BlockCanvas from "./BlockCanvas";
+import { CELL, type BlockStyleKey } from "../lib/blockRender";
 
 type Props = {
   rows: number;
@@ -8,12 +10,13 @@ type Props = {
   arrowPaths: number[][];
   filledCells: Set<number>;
   highlightedCells: Set<number>;
+  highlightedArrows?: Set<number>;
   disabled?: boolean;
   dimWhenDisabled?: boolean;
   onChange: (next: Set<number>) => void;
 };
 
-const CELL = 42;
+const NO_ARROWS = new Set<number>();
 
 export default function EvolminoBoard({
   rows,
@@ -23,10 +26,13 @@ export default function EvolminoBoard({
   arrowPaths,
   filledCells,
   highlightedCells,
+  highlightedArrows = NO_ARROWS,
   disabled = false,
   dimWhenDisabled = true,
   onChange,
 }: Props) {
+  // Several boards can be on screen at once (e.g. the rules modal over the daily board).
+  const markerId = `arrowhead-${useId().replace(/:/g, "")}`;
   const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
   const [hostWidth, setHostWidth] = useState<number>(0);
   const [scrollIndicator, setScrollIndicator] = useState<{ visible: boolean; width: number; offset: number }>({
@@ -204,8 +210,34 @@ export default function EvolminoBoard({
       })
       .join(" ");
 
-    return <polyline key={`p-${i}`} points={points} className="arrow-line" markerEnd="url(#arrowhead)" />;
+    const invalid = highlightedArrows.has(i);
+    return (
+      <polyline
+        key={`p-${i}`}
+        points={points}
+        className={invalid ? "arrow-line arrow-line-invalid" : "arrow-line"}
+        markerEnd={`url(#${invalid ? `${markerId}-invalid` : markerId})`}
+      />
+    );
   });
+
+  const blockCells = useMemo(
+    () =>
+      Array.from({ length: rows * cols }, (_, idx): BlockStyleKey | null => {
+        if (givenShaded.has(idx)) {
+          return null;
+        }
+        const invalid = highlightedCells.has(idx);
+        if (lockedFilled.has(idx)) {
+          return invalid ? "given-invalid" : "given";
+        }
+        if (filledCells.has(idx)) {
+          return invalid ? "player-invalid" : "player";
+        }
+        return null;
+      }),
+    [rows, cols, givenShaded, lockedFilled, filledCells, highlightedCells],
+  );
 
   return (
     <div className="board-scale-host" ref={hostRef}>
@@ -225,7 +257,7 @@ export default function EvolminoBoard({
           <svg width={boardWidth} height={boardHeight} className="arrow-overlay">
           <defs>
             <marker
-              id="arrowhead"
+              id={markerId}
               markerWidth="8"
               markerHeight="8"
               refX="6"
@@ -234,6 +266,17 @@ export default function EvolminoBoard({
               markerUnits="strokeWidth"
             >
               <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head" />
+            </marker>
+            <marker
+              id={`${markerId}-invalid`}
+              markerWidth="8"
+              markerHeight="8"
+              refX="6"
+              refY="3.5"
+              orient="auto"
+              markerUnits="strokeWidth"
+            >
+              <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head arrow-head-invalid" />
             </marker>
           </defs>
           {polylines}
@@ -287,13 +330,22 @@ export default function EvolminoBoard({
             {Array.from({ length: rows * cols }, (_, idx) => {
               const forcedSquare = lockedFilled.has(idx);
               const forcedShade = givenShaded.has(idx);
-              const joinsShadedUp = forcedShade && idx >= cols && givenShaded.has(idx - cols);
-              const joinsShadedRight = forcedShade && (idx % cols) < cols - 1 && givenShaded.has(idx + 1);
-              const joinsShadedDown = forcedShade && idx < rows * cols - cols && givenShaded.has(idx + cols);
-              const joinsShadedLeft = forcedShade && (idx % cols) > 0 && givenShaded.has(idx - 1);
+              const edgeUp = idx < cols;
+              const edgeRight = idx % cols === cols - 1;
+              const edgeDown = idx >= rows * cols - cols;
+              const edgeLeft = idx % cols === 0;
+              // The board edge counts as a join so shaded cells there have no outer outline.
+              const joinsShadedUp = forcedShade && (edgeUp || givenShaded.has(idx - cols));
+              const joinsShadedRight = forcedShade && (edgeRight || givenShaded.has(idx + 1));
+              const joinsShadedDown = forcedShade && (edgeDown || givenShaded.has(idx + cols));
+              const joinsShadedLeft = forcedShade && (edgeLeft || givenShaded.has(idx - 1));
               const filled = forcedSquare || filledCells.has(idx);
               const klass = [
                 "cell",
+                edgeUp ? "cell-edge-up" : "",
+                edgeRight ? "cell-edge-right" : "",
+                edgeDown ? "cell-edge-down" : "",
+                edgeLeft ? "cell-edge-left" : "",
                 forcedSquare ? "cell-given-square" : "",
                 forcedShade ? "cell-given-shade" : "",
                 joinsShadedUp ? "cell-shaded-join-up" : "",
@@ -334,10 +386,11 @@ export default function EvolminoBoard({
                 aria-label={`cell-${idx}`}
                 type="button"
               >
-                <span className="cell-inner" />
+                {blockCells[idx] === null && <span className="cell-inner" />}
               </button>
             );
             })}
+            <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
         </div>
       </div>

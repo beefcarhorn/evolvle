@@ -148,9 +148,14 @@ export function simplifyIssues(issues: ValidationIssue[]): ValidationIssue[] {
     {
       code: first.code,
       cells: first.cells,
+      arrows: first.arrows,
       message: ISSUE_MESSAGE_BY_CODE[first.code] ?? first.message,
     },
   ];
+}
+
+export function collectIssueArrows(issues: ValidationIssue[]): Set<number> {
+  return new Set(issues.flatMap((issue) => issue.arrows ?? []));
 }
 
 export function isStageSolved(outcome: StageOutcome): outcome is number {

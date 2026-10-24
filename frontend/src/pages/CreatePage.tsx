@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import SandboxBoard from "../components/SandboxBoard";
 import CodeBox from "../components/CodeBox";
 import type { SandboxTool } from "../lib/appTypes";
+import { collectIssueArrows } from "../lib/appUtils";
 import type { ValidationIssue } from "../lib/types";
 
 type Props = {
@@ -56,6 +57,7 @@ export default function CreatePage(props: Props) {
     }
     return out;
   }, [props.sandboxIssues]);
+  const highlightedArrows = useMemo(() => collectIssueArrows(props.sandboxIssues), [props.sandboxIssues]);
 
   return (
     <section className="feature-page-shell">
@@ -125,6 +127,7 @@ export default function CreatePage(props: Props) {
               shaded={props.sandboxShaded}
               arrowPaths={props.sandboxArrows}
               highlightedCells={highlightedCells}
+              highlightedArrows={highlightedArrows}
               tool={props.sandboxTool}
               onBlocksChange={props.setSandboxBlocks}
               onDraftBlocksChange={props.setSandboxDraftBlocks}

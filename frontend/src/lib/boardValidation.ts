@@ -93,7 +93,8 @@ function dedupeIssues(issues: ValidationIssue[]): ValidationIssue[] {
 
   for (const issue of issues) {
     const uniqueCells = Array.from(new Set((issue.cells ?? []).map((cell) => Number.parseInt(String(cell), 10)))).sort((a, b) => a - b);
-    const key = `${issue.code}::${issue.message}::${uniqueCells.join(",")}`;
+    const uniqueArrows = Array.from(new Set(issue.arrows ?? [])).sort((a, b) => a - b);
+    const key = `${issue.code}::${issue.message}::${uniqueCells.join(",")}::${uniqueArrows.join(",")}`;
     if (seen.has(key)) {
       continue;
     }
@@ -102,6 +103,7 @@ function dedupeIssues(issues: ValidationIssue[]): ValidationIssue[] {
       code: issue.code,
       message: issue.message,
       cells: uniqueCells,
+      ...(uniqueArrows.length > 0 ? { arrows: uniqueArrows } : {}),
     });
   }
 
@@ -182,12 +184,11 @@ export function validateSubmission(payload: ValidationPayload, submitted: Set<nu
 
   arrowBlocks.forEach((blocks, arrowIndex) => {
     if (blocks.length < 2) {
-      const touchedCells = Array.from(new Set(blocks.flatMap(([, component]) => Array.from(component)))).sort((a, b) => a - b);
-      const errorCells = touchedCells.length > 0 ? touchedCells : [...arrowPaths[arrowIndex]];
       grouped.block_count.push({
         code: "arrow_too_few_blocks",
         message: `Arrow ${arrowIndex + 1} has fewer than two blocks touching it.`,
-        cells: errorCells,
+        cells: [],
+        arrows: [arrowIndex],
       });
       return;
     }

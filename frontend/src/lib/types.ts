@@ -25,6 +25,8 @@ export type ValidationIssue = {
   code: string;
   message: string;
   cells: number[];
+  /** Indices into arrowPaths to draw as invalid. */
+  arrows?: number[];
 };
 
 export type CheckResponse = {
