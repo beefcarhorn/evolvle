@@ -6,8 +6,9 @@ export const RADIUS = 3;
 // Pieces reach this far past the cell edge into a joined neighbour so that
 // differently coloured cells in one group never leave an anti-aliased gap.
 const SEAM_OVERLAP = 1;
-
-export const DEBUG_DRAW_POINTER = true;
+// Distance either side of the edge between two fused, differently styled
+// cells over which their colours blend. At most CELL / 2.
+export const SEAM_GRADIENT = 12;
 
 export type BlockStyleKey =
   | "given"
@@ -26,7 +27,7 @@ export type BlockStyle = {
 };
 
 export const BLOCK_STYLES: Record<BlockStyleKey, BlockStyle> = {
-  given: { border: "#9caab8", fill: "#1d2937" },
+  given: { border: "#9caab8", fill: "#3d4957" },
   "given-invalid": { border: "#ffc2d6", fill: "#2a2635" },
   player: { border: "#69c5ff", fill: "#142738", glow: { color: "rgb(84 171 231 / 45%)", blur: 6 } },
   "player-invalid": { border: "#ff8aa4", fill: "#142738" },
@@ -54,12 +55,24 @@ type StyleLayer = {
   inner: Path2D;
 };
 
+/** Edge between fused cells of different styles; `from` is left of or above `to`. */
+type Seam = {
+  x: number;
+  y: number;
+  horizontal: boolean;
+  from: BlockStyleKey;
+  to: BlockStyleKey;
+};
+
 export type BlockScene = {
   rows: number;
   cols: number;
   width: number;
   height: number;
   layers: StyleLayer[];
+  seams: Seam[];
+  outer: Path2D;
+  inner: Path2D;
 };
 
 export type BlockFrame = {
@@ -164,6 +177,9 @@ function addCellRegion(
 export function buildBlockScene(rows: number, cols: number, cells: BlockCells): BlockScene {
   const solid = (r: number, c: number) => r >= 0 && c >= 0 && r < rows && c < cols && cells[r * cols + c] != null;
   const byStyle = new Map<BlockStyleKey, StyleLayer>();
+  const seams: Seam[] = [];
+  const outer = new Path2D();
+  const inner = new Path2D();
 
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
@@ -187,6 +203,14 @@ export function buildBlockScene(rows: number, cols: number, cells: BlockCells): 
       const y0 = r * CELL;
       addCellRegion(layer.outer, x0, y0, joins, diagonalSolid, OUTER_PASS);
       addCellRegion(layer.inner, x0, y0, joins, diagonalSolid, INNER_PASS);
+      const rightKey = joins.right ? cells[r * cols + c + 1] : null;
+      if (rightKey && rightKey !== key) {
+        seams.push({ x: x0 + CELL, y: y0, horizontal: true, from: key, to: rightKey });
+      }
+      const downKey = joins.down ? cells[(r + 1) * cols + c] : null;
+      if (downKey && downKey !== key) {
+        seams.push({ x: x0, y: y0 + CELL, horizontal: false, from: key, to: downKey });
+      }
     }
   }
 
@@ -194,25 +218,39 @@ export function buildBlockScene(rows: number, cols: number, cells: BlockCells): 
   const layers = [...byStyle.values()].sort(
     (a, b) => Number(Boolean(BLOCK_STYLES[b.key].glow)) - Number(Boolean(BLOCK_STYLES[a.key].glow)),
   );
+  for (const layer of layers) {
+    outer.addPath(layer.outer);
+    inner.addPath(layer.inner);
+  }
 
-  return { rows, cols, width: cols * CELL, height: rows * CELL, layers };
+  return { rows, cols, width: cols * CELL, height: rows * CELL, layers, seams, outer, inner };
 }
 
-function drawPointerDebug(ctx: CanvasRenderingContext2D, pointer: BoardPointer) {
-  ctx.beginPath();
-  ctx.arc(pointer.x, pointer.y, pointer.pressed ? 6 : 4, 0, Math.PI * 2);
-  if (pointer.pressed) {
-    ctx.fillStyle = "rgb(255 50 50 / 90%)";
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = "rgb(255 50 50 / 90%)";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+/** Paints a gradient across each mixed-style seam, clipped to `clip`. */
+function drawSeams(ctx: CanvasRenderingContext2D, scene: BlockScene, clip: Path2D, part: "border" | "fill") {
+  if (scene.seams.length === 0) {
+    return;
   }
+  ctx.save();
+  ctx.clip(clip);
+  for (const { x, y, horizontal, from, to } of scene.seams) {
+    const gradient = horizontal
+      ? ctx.createLinearGradient(x - SEAM_GRADIENT, y, x + SEAM_GRADIENT, y)
+      : ctx.createLinearGradient(x, y - SEAM_GRADIENT, x, y + SEAM_GRADIENT);
+    gradient.addColorStop(0, BLOCK_STYLES[from][part]);
+    gradient.addColorStop(1, BLOCK_STYLES[to][part]);
+    ctx.fillStyle = gradient;
+    if (horizontal) {
+      ctx.fillRect(x - SEAM_GRADIENT, y + INSET, 2 * SEAM_GRADIENT, CELL - 2 * INSET);
+    } else {
+      ctx.fillRect(x + INSET, y - SEAM_GRADIENT, CELL - 2 * INSET, 2 * SEAM_GRADIENT);
+    }
+  }
+  ctx.restore();
 }
 
 /** Expects the canvas backing store to already be sized; scales to fit the scene. */
-export function drawBlockFrame(ctx: CanvasRenderingContext2D, { scene, pointer }: BlockFrame) {
+export function drawBlockFrame(ctx: CanvasRenderingContext2D, { scene }: BlockFrame) {
   const { canvas } = ctx;
   const sx = canvas.width / scene.width;
   const sy = canvas.height / scene.height;
@@ -235,13 +273,11 @@ export function drawBlockFrame(ctx: CanvasRenderingContext2D, { scene, pointer }
     ctx.fill(layer.outer);
     ctx.restore();
   }
+  drawSeams(ctx, scene, scene.outer, "border");
 
   for (const layer of scene.layers) {
     ctx.fillStyle = BLOCK_STYLES[layer.key].fill;
     ctx.fill(layer.inner);
   }
-
-  if (DEBUG_DRAW_POINTER && pointer) {
-    drawPointerDebug(ctx, pointer);
-  }
+  drawSeams(ctx, scene, scene.inner, "fill");
 }

@@ -50,6 +50,23 @@ export const MOTION = {
     limit: 6,
   },
 
+  /**
+   * Cosmetic swell of the outline around the primary pointer while it is
+   * pressed on a block. Independent of the board springs; it never changes
+   * which cells are fused.
+   */
+  press: {
+    /** false removes the effect entirely, including its shader code. */
+    enabled: true,
+    /** Outward push in px right at the pointer. Below INSET it stays inside its own cell. */
+    amount: 2.5,
+    /** Distance in px from the pointer at which the push has faded to zero. */
+    radius: 22,
+    /** Underdamped so a fresh press lands with a slight give. */
+    press: { omega: 30, zeta: 0.5 } as SpringParams,
+    release: { omega: 24, zeta: 1 } as SpringParams,
+  },
+
   /** Time constant (s) for colour changes such as hover previews and errors. */
   colorTau: 0.07,
 
@@ -67,7 +84,5 @@ export const MOTION = {
     meniscus: 6,
     /** Half-size of the region around a grid vertex its fillets may touch. */
     vertexClip: 12,
-    /** Width over which colours of neighbouring cells blend at their seam. */
-    seamBlend: 1.25,
   },
 } as const;

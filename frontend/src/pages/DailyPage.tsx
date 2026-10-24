@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import EvolminoBoard from "../components/EvolminoBoard";
+import { collectIssueArrows } from "../lib/appUtils";
 import type { DailyChallengePayload, ValidationIssue } from "../lib/types";
 import { formatDurationAdaptive } from "../lib/time";
 
@@ -49,6 +50,7 @@ export default function DailyPage(props: Props) {
   const givenSquares = useMemo(() => asSet(stage?.givenSquares ?? []), [stage]);
   const givenShaded = useMemo(() => asSet(stage?.givenShaded ?? []), [stage]);
   const highlightedCells = useMemo(() => collectIssueCells(props.issues), [props.issues]);
+  const highlightedArrows = useMemo(() => collectIssueArrows(props.issues), [props.issues]);
 
   const allSolved = props.totalSolvedSeconds !== null;
   const showNextDailyCountdown = allSolved;
@@ -185,6 +187,7 @@ export default function DailyPage(props: Props) {
                   arrowPaths={stage.arrowPaths}
                   filledCells={props.filled}
                   highlightedCells={highlightedCells}
+                  highlightedArrows={highlightedArrows}
                   disabled={props.statusLoading || !props.hasStarted || props.challengeFinished || props.stageSolveSeconds[props.activeStageIndex] !== null}
                   dimWhenDisabled={false}
                   onChange={props.onFilledChange}

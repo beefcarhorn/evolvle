@@ -12,6 +12,7 @@ type Props = {
   shaded: Set<number>;
   arrowPaths: number[][];
   highlightedCells?: Set<number>;
+  highlightedArrows?: Set<number>;
   tool: Tool;
   onBlocksChange: (next: Set<number>) => void;
   onDraftBlocksChange: (next: Set<number>) => void;
@@ -56,6 +57,7 @@ export default function SandboxBoard(props: Props) {
     shaded,
     arrowPaths,
     highlightedCells = EMPTY_CELLS,
+    highlightedArrows = EMPTY_CELLS,
     tool,
     onBlocksChange,
     onDraftBlocksChange,
@@ -181,19 +183,28 @@ export default function SandboxBoard(props: Props) {
   const draftHead = draftArrow.length ? draftArrow[draftArrow.length - 1] : null;
 
   const polylines = useMemo(() => {
-    return displayArrowPaths
-      .filter((path) => path.length >= 2)
-      .map((path, i) => {
-        const points = path
-          .map((idx) => {
-            const r = Math.floor(idx / cols);
-            const c = idx % cols;
-            return `${c * CELL + CELL / 2},${r * CELL + CELL / 2}`;
-          })
-          .join(" ");
-        return <polyline key={`sp-${i}`} points={points} className="arrow-line" markerEnd="url(#sandbox-arrowhead)" />;
-      });
-  }, [cols, displayArrowPaths]);
+    return displayArrowPaths.map((path, i) => {
+      if (path.length < 2) {
+        return null;
+      }
+      const points = path
+        .map((idx) => {
+          const r = Math.floor(idx / cols);
+          const c = idx % cols;
+          return `${c * CELL + CELL / 2},${r * CELL + CELL / 2}`;
+        })
+        .join(" ");
+      const invalid = highlightedArrows.has(i);
+      return (
+        <polyline
+          key={`sp-${i}`}
+          points={points}
+          className={invalid ? "arrow-line arrow-line-invalid" : "arrow-line"}
+          markerEnd={invalid ? "url(#sandbox-arrowhead-invalid)" : "url(#sandbox-arrowhead)"}
+        />
+      );
+    });
+  }, [cols, displayArrowPaths, highlightedArrows]);
 
   const isOccupiedByOtherArrow = (idx: number): boolean => {
     return arrowPaths.some((path, index) => index !== editArrowIndex && path.includes(idx));
@@ -400,6 +411,9 @@ export default function SandboxBoard(props: Props) {
               <marker id="sandbox-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
                 <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head" />
               </marker>
+              <marker id="sandbox-arrowhead-invalid" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L0,7 L7,3.5 z" className="arrow-head arrow-head-invalid" />
+              </marker>
             </defs>
             {polylines}
             {draftHead !== null && (
@@ -459,12 +473,21 @@ export default function SandboxBoard(props: Props) {
               const isDraftBlock = draftBlocks.has(idx);
               const isShaded = shaded.has(idx);
               const isInvalid = highlightedCells.has(idx);
-              const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
-              const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
-              const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
-              const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
+              const edgeUp = idx < cols;
+              const edgeRight = idx % cols === cols - 1;
+              const edgeDown = idx >= rows * cols - cols;
+              const edgeLeft = idx % cols === 0;
+              // The board edge counts as a join so shaded cells there have no outer outline.
+              const joinsShadedUp = isShaded && (edgeUp || shaded.has(idx - cols));
+              const joinsShadedRight = isShaded && (edgeRight || shaded.has(idx + 1));
+              const joinsShadedDown = isShaded && (edgeDown || shaded.has(idx + cols));
+              const joinsShadedLeft = isShaded && (edgeLeft || shaded.has(idx - 1));
               const className = [
                 "cell",
+                edgeUp ? "cell-edge-up" : "",
+                edgeRight ? "cell-edge-right" : "",
+                edgeDown ? "cell-edge-down" : "",
+                edgeLeft ? "cell-edge-left" : "",
                 isBlock ? "cell-given-square" : "",
                 !isBlock && isDraftBlock ? "cell-filled" : "",
                 isShaded ? "cell-given-shade" : "",

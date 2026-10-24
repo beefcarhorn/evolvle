@@ -142,10 +142,20 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   filter: drop-shadow(0 0 5px rgb(247 182 77 / 34%));
+  transition: stroke 200ms ease, filter 200ms ease;
+}
+
+.arrow-line-invalid {
+  stroke: #ff8aa4;
+  filter: drop-shadow(0 0 6px rgb(255 138 164 / 45%));
 }
 
 .arrow-head {
   fill: #f7b64d;
+}
+
+.arrow-head-invalid {
+  fill: #ff8aa4;
 }
 
 .arrow-draft-head {
@@ -207,11 +217,25 @@
   --glow-a: 0;
 }
 
-/* ---------- Given shaded cells ---------- */
+/* Inner grid lines are two adjacent 1px borders, so the board's outer sides
+   get 2px to match. .cell-inner is placed from the padding box, so it moves
+   back out by the extra 1px to stay aligned with the canvas blocks. */
+.cell-edge-up { border-top-width: 2px; }
+.cell-edge-right { border-right-width: 2px; }
+.cell-edge-down { border-bottom-width: 2px; }
+.cell-edge-left { border-left-width: 2px; }
+
+.cell-edge-up .cell-inner { top: 3px; }
+.cell-edge-right .cell-inner { right: 3px; }
+.cell-edge-down .cell-inner { bottom: 3px; }
+.cell-edge-left .cell-inner { left: 3px; }
+
+/* ---------- Given shaded cells ----------
+   Cut out of the grid: the page background shows through, framed by the
+   grid lines on the outside of each shaded region. */
 
 .cell-given-shade {
-  border-color: #4a5c71;
-  background: #6c7f95;
+  background: transparent;
 }
 
 .cell-given-shade .cell-inner {
@@ -220,27 +244,26 @@
   bottom: 0;
   left: 0;
   border-radius: 0;
-  background-color: #6c7f95;
+  border-color: transparent;
+  background-color: transparent;
   box-shadow: none;
 }
 
-.cell-given-shade.cell-shaded-join-up { border-top-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-right { border-right-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-down { border-bottom-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-left { border-left-color: #6c7f95; }
+.cell-given-shade.cell-shaded-join-up { border-top-color: transparent; }
+.cell-given-shade.cell-shaded-join-right { border-right-color: transparent; }
+.cell-given-shade.cell-shaded-join-down { border-bottom-color: transparent; }
+.cell-given-shade.cell-shaded-join-left { border-left-color: transparent; }
 
 .cell-given-shade.cell-invalid { border-color: #a35d78; }
 
 .cell-given-shade.cell-invalid .cell-inner {
-  border-color: #ff9fbd;
-  background-color: #8f4e67;
-  box-shadow: inset 0 0 0 1px rgb(105 57 76 / 95%);
+  background-color: rgb(143 78 103 / 30%);
 }
 
-.cell-given-shade.cell-invalid.cell-shaded-join-up { border-top-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-right { border-right-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-down { border-bottom-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-left { border-left-color: #8f4e67; }
+.cell-given-shade.cell-invalid.cell-shaded-join-up { border-top-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-right { border-right-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-down { border-bottom-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-left { border-left-color: transparent; }
 
 /* ---------- Hover / paint previews (sandbox) ---------- */
 
@@ -270,7 +293,7 @@
 
 .cell-preview-shaded {
   border-color: #617593;
-  background: #5f7287;
+  background: transparent;
 }
 
 .cell-preview-shaded .cell-inner {
@@ -280,7 +303,7 @@
   left: 0;
   border-radius: 0;
   border-color: transparent;
-  background-color: #5f7287;
+  background-color: transparent;
   box-shadow: none;
 }
 

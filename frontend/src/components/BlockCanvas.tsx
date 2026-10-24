@@ -8,6 +8,7 @@ import {
   type BoardPointer,
 } from "../lib/blockRender";
 import { BlockGLRenderer } from "../lib/blockGL";
+import { BlockPress } from "../lib/blockPress";
 import { BlockSim } from "../lib/blockSim";
 
 type Props = {
@@ -21,7 +22,7 @@ type Backend = "gl" | "2d";
 
 type Renderer = {
   readonly animated: boolean;
-  draw(sim: BlockSim, pointer: BoardPointer | null): void;
+  draw(sim: BlockSim, pointer: BoardPointer | null, press: BlockPress): void;
   dispose(): void;
 };
 
@@ -66,6 +67,8 @@ export default function BlockCanvas({ rows, cols, cells, scale }: Props) {
   const [backend, setBackend] = useState<Backend>("gl");
   const simRef = useRef<BlockSim | null>(null);
   simRef.current ??= new BlockSim();
+  const pressRef = useRef<BlockPress | null>(null);
+  pressRef.current ??= new BlockPress();
   const propsRef = useRef({ rows, cols, cells, scale });
   propsRef.current = { rows, cols, cells, scale };
   const pointerRef = useRef<BoardPointer | null>(null);
@@ -75,9 +78,11 @@ export default function BlockCanvas({ rows, cols, cells, scale }: Props) {
     const canvas = canvasRef.current;
     const host = canvas?.parentElement;
     const sim = simRef.current;
-    if (!canvas || !host || !sim) {
+    const press = pressRef.current;
+    if (!canvas || !host || !sim || !press) {
       return;
     }
+    press.reset();
 
     let frame: number | null = null;
     let lastTime = 0;
@@ -94,15 +99,18 @@ export default function BlockCanvas({ rows, cols, cells, scale }: Props) {
         canvas.width = width;
         canvas.height = height;
       }
-      renderer.draw(sim, pointerRef.current);
+      renderer.draw(sim, pointerRef.current, press);
     };
 
     const tick = (now: number) => {
       frame = null;
-      const moving = sim.step((now - lastTime) / 1000);
+      const dt = (now - lastTime) / 1000;
+      const simMoving = sim.step(dt);
+      const pointer = renderer.animated && !prefersReducedMotion() ? pointerRef.current : null;
+      const pressMoving = press.step(dt, pointer, sim.cells);
       lastTime = now;
       render();
-      if (moving) {
+      if (simMoving || pressMoving) {
         frame = requestAnimationFrame(tick);
       }
     };
@@ -174,7 +182,7 @@ export default function BlockCanvas({ rows, cols, cells, scale }: Props) {
       const { rows: r, cols: c, cells: next } = propsRef.current;
       sim.setCells(r, c, next, renderer.animated && !prefersReducedMotion());
       render();
-      if (sim.moving) {
+      if (sim.moving || press.moving || pointerRef.current?.pressed) {
         requestDraw();
       }
     };

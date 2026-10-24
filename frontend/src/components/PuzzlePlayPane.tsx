@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import EvolminoBoard from "./EvolminoBoard";
+import { collectIssueArrows } from "../lib/appUtils";
 import type { PuzzlePayload, ValidationIssue } from "../lib/types";
 
 function asSet(values: number[]): Set<number> {
@@ -47,6 +48,7 @@ export default function PuzzlePlayPane({
   const givenSquares = useMemo(() => asSet(puzzle?.givenSquares ?? []), [puzzle]);
   const givenShaded = useMemo(() => asSet(puzzle?.givenShaded ?? []), [puzzle]);
   const highlightedCells = useMemo(() => collectIssueCells(issues), [issues]);
+  const highlightedArrows = useMemo(() => collectIssueArrows(issues), [issues]);
 
   if (!puzzle) {
     return (
@@ -73,6 +75,7 @@ export default function PuzzlePlayPane({
         arrowPaths={puzzle.arrowPaths}
         filledCells={filled}
         highlightedCells={highlightedCells}
+        highlightedArrows={highlightedArrows}
         onChange={onFilledChange}
       />
       <div className="actions actions-centered">

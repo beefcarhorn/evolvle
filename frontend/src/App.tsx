@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import AppNav from "./components/AppNav";
+import LegacyRulesModal from "./components/LegacyRulesModal";
+import RulesModal from "./components/RulesModal";
 import type { Toast } from "./lib/appTypes";
 import { formatIsoDateInEastern, puzzleNumberForDate, tabFromPath, todayEasternIso } from "./lib/appUtils";
 import { formatDurationAdaptive } from "./lib/time";
@@ -16,6 +18,9 @@ import HomePage from "./pages/HomePage";
 import LoadPage from "./pages/LoadPage";
 
 const today = todayEasternIso();
+
+/** Set to true to show the original single-page rules instead of the paged walkthrough. */
+const USE_LEGACY_RULES = false;
 
 export default function App() {
   const location = useLocation();
@@ -247,36 +252,7 @@ export default function App() {
 
       {toast && <div className={toast.kind === "error" ? "toast toast-error" : "toast toast-success"}>{toast.message}</div>}
 
-      {rulesModalOpen && (
-        <div className="modal-overlay" onClick={closeRulesModal}>
-          <div className="rules-modal" onClick={(event) => event.stopPropagation()}>
-            <h3>How to Play Evolvle</h3>
-
-            <div className="rule-definitions">
-              <p><strong>Blocks</strong> are the blue squares you fill in to solve the puzzle.</p>
-              <p><strong>Polyominoes</strong> are groups of edge-connected blocks.</p>
-              <p><strong>Shaded squares</strong> are clue cells that must stay empty.</p>
-            </div>
-
-            <div className="rule-example">
-              <img className="rule-diagram-image" src="/rules/polyomino-rule.svg" alt="Polyomino rule example" />
-              <p><strong>Polyomino rule:</strong> Each polyomino must touch an arrow anchor.</p>
-            </div>
-
-            <div className="rule-example">
-              <img className="rule-diagram-image" src="/rules/arrow-rule.svg" alt="Arrow rule example" />
-              <p><strong>Arrow rule:</strong> Each arrow must have at least two polyominoes touching it.</p>
-            </div>
-
-            <div className="rule-example">
-              <img className="rule-diagram-image" src="/rules/shape-rule.svg" alt="Shape rule example" />
-              <p><strong>Shape rule:</strong> Along an arrow, the next polyomino must have one more block than the previous polyomino.</p>
-            </div>
-
-            <button onClick={closeRulesModal}>Got it</button>
-          </div>
-        </div>
-      )}
+      {rulesModalOpen && (USE_LEGACY_RULES ? <LegacyRulesModal onClose={closeRulesModal} /> : <RulesModal onClose={closeRulesModal} />)}
 
       {dailyFlow.winModalOpen && (
         <div className="modal-overlay" onClick={() => dailyFlow.setWinModalOpen(false)}>

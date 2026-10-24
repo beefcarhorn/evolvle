@@ -1,8 +1,11 @@
-import { BORDER, CELL, DEBUG_DRAW_POINTER, INSET, RADIUS, type BoardPointer } from "./blockRender";
+import { BORDER, CELL, INSET, RADIUS, SEAM_GRADIENT, type BoardPointer } from "./blockRender";
 import { MOTION } from "./blockMotion";
+import type { BlockPress } from "./blockPress";
 import { TEXELS_PER_CELL, type BlockSim } from "./blockSim";
 
 const glslFloat = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+
+const PRESS = MOTION.press.enabled;
 
 const VERTEX_SOURCE = `#version 300 es
 in vec2 aPos;
@@ -37,7 +40,7 @@ precision highp sampler2D;
 uniform sampler2D uState;
 uniform ivec2 uGrid;
 uniform float uPx;
-uniform vec4 uPointer;
+${PRESS ? "uniform vec3 uPress;" : ""}
 
 in vec2 vBoard;
 out vec4 outColor;
@@ -55,9 +58,12 @@ const float NECK_BLEND = ${glslFloat(MOTION.shape.neckBlend)};
 const float SWELL_BLEND = ${glslFloat(MOTION.shape.swellBlend)};
 const float MENISCUS = ${glslFloat(MOTION.shape.meniscus)};
 const float VERTEX_CLIP = ${glslFloat(MOTION.shape.vertexClip)};
-const float SEAM_BLEND = ${glslFloat(MOTION.shape.seamBlend)};
+const float SEAM_GRADIENT = ${glslFloat(SEAM_GRADIENT)};
 const float BULGE_LIMIT = ${glslFloat(MOTION.bulge.limit)};
+const float PRESS_RADIUS = ${glslFloat(MOTION.press.radius)};
 const float BIG = 1e4;
+// Width of the edge ramp in screen pixels.
+const float EDGE_SOFTNESS = 1.5;
 
 vec4 texel(ivec2 cell, int k) {
   return texelFetch(uState, ivec2(cell.x * TEXELS + k, cell.y), 0);
@@ -265,13 +271,25 @@ void main() {
       ));
     }
   }
-
-  // Colour comes from the cell whose square the pixel is in, blended across
-  // the square edges so mixed-style groups get a soft seam.
+${
+  PRESS
+    ? `
+  // Pressed pointer, uPress = (x, y, push px): dilates whatever outline lies
+  // near it. Not slope-corrected, so push / PRESS_RADIUS must stay small for
+  // the border to keep its weight.
+  d -= uPress.z * bump(length(p - uPress.xy) / PRESS_RADIUS);
+`
+    : ""
+}
+  // Colour comes from the cell whose square the pixel is in, blended into a
+  // neighbour's in proportion to how far the bridge to it has fused, so
+  // mixed-style groups get a gradient across each seam, border and fill alike.
   vec2 f = p - vec2(home) * CELL;
   ivec2 side = ivec2(f.x < L ? -1 : 1, f.y < L ? -1 : 1);
-  float wx = 0.5 - 0.5 * smoothstep(0.0, SEAM_BLEND, min(f.x, CELL - f.x));
-  float wy = 0.5 - 0.5 * smoothstep(0.0, SEAM_BLEND, min(f.y, CELL - f.y));
+  float fuseX = clamp(eR[side.x > 0 ? 4 : 3], 0.0, 1.0);
+  float fuseY = clamp(eD[side.y > 0 ? 4 : 1], 0.0, 1.0);
+  float wx = (0.5 - 0.5 * smoothstep(0.0, SEAM_GRADIENT, min(f.x, CELL - f.x))) * fuseX;
+  float wy = (0.5 - 0.5 * smoothstep(0.0, SEAM_GRADIENT, min(f.y, CELL - f.y))) * fuseY;
   int kx = 4 + side.x;
   int ky = 4 + 3 * side.y;
   ivec2 owners[4] = ivec2[4](home, home + ivec2(side.x, 0), home + ivec2(0, side.y), home + side);
@@ -333,20 +351,15 @@ void main() {
     glowOut = (glow / gSum) * intensity;
   }
 
-  float outer = clamp(0.5 - d / uPx, 0.0, 1.0);
-  float inner = clamp(0.5 - (d + BORDER) / uPx, 0.0, 1.0);
+  // The blends stretch and squeeze D while shapes move, so the edge ramp is
+  // sized from D's measured slope per screen pixel rather than assuming 1.
+  float slope = clamp(length(vec2(dFdx(d), dFdy(d))), 0.5 * uPx, 4.0 * uPx);
+  float w = slope * EDGE_SOFTNESS;
+  float outer = 1.0 - smoothstep(-0.5 * w, 0.5 * w, d);
+  float inner = 1.0 - smoothstep(-0.5 * w, 0.5 * w, d + BORDER);
   float a = outer * cellAlpha;
   vec4 color = vec4(mix(border, fill, inner) * a, a);
   color += glowOut * (1.0 - a);
-
-  if (uPointer.z > 0.5) {
-    float dist = length(p - uPointer.xy);
-    float cov = uPointer.w > 0.5
-      ? clamp(0.5 - (dist - 6.0) / uPx, 0.0, 1.0)
-      : clamp(0.5 - (abs(dist - 4.0) - 0.75) / uPx, 0.0, 1.0);
-    float pa = 0.9 * cov;
-    color = vec4(vec3(1.0, 0.196, 0.196) * pa, pa) + color * (1.0 - pa);
-  }
 
   outColor = color;
 }
@@ -361,7 +374,7 @@ type Resources = {
   uGrid: WebGLUniformLocation | null;
   uBoard: WebGLUniformLocation | null;
   uPx: WebGLUniformLocation | null;
-  uPointer: WebGLUniformLocation | null;
+  uPress: WebGLUniformLocation | null;
 };
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -427,7 +440,7 @@ function createResources(gl: WebGL2RenderingContext): Resources {
     uGrid: gl.getUniformLocation(program, "uGrid"),
     uBoard: gl.getUniformLocation(program, "uBoard"),
     uPx: gl.getUniformLocation(program, "uPx"),
-    uPointer: gl.getUniformLocation(program, "uPointer"),
+    uPress: gl.getUniformLocation(program, "uPress"),
   };
 }
 
@@ -459,7 +472,7 @@ export class BlockGLRenderer {
     canvas.addEventListener("webglcontextrestored", this.handleRestored);
   }
 
-  draw(sim: BlockSim, pointer: BoardPointer | null) {
+  draw(sim: BlockSim, _pointer: BoardPointer | null, press: BlockPress) {
     const { gl, canvas } = this;
     const res = this.resources;
     if (!res || gl.isContextLost()) {
@@ -493,13 +506,9 @@ export class BlockGLRenderer {
     gl.uniform2i(res.uGrid, sim.cols, sim.rows);
     gl.uniform2f(res.uBoard, boardWidth, boardHeight);
     gl.uniform1f(res.uPx, (boardWidth / canvas.width + boardHeight / canvas.height) / 2);
-    gl.uniform4f(
-      res.uPointer,
-      pointer?.x ?? 0,
-      pointer?.y ?? 0,
-      DEBUG_DRAW_POINTER && pointer ? 1 : 0,
-      pointer?.pressed ? 1 : 0,
-    );
+    if (res.uPress) {
+      gl.uniform3f(res.uPress, press.x, press.y, press.push);
+    }
     gl.bindVertexArray(res.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
