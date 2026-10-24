@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import NotchCorners from "./NotchCorners";
+import BlockCanvas from "./BlockCanvas";
+import { CELL, type BlockStyleKey } from "../lib/blockRender";
 
 type Tool = "block" | "draft" | "shaded" | "erase" | "arrow";
 
@@ -19,9 +20,16 @@ type Props = {
   onCommit?: () => void;
 };
 
-const CELL = 42;
-
 type PaintMode = "block" | "draft" | "shaded" | "erase";
+
+const EMPTY_CELLS = new Set<number>();
+
+const PREVIEW_BLOCK_STYLES: Record<string, BlockStyleKey> = {
+  "cell-preview-block": "preview-block",
+  "cell-preview-draft": "preview-draft",
+  "cell-preview-erase": "preview-erase",
+  "cell-preview-arrow": "preview-arrow",
+};
 
 function adjacent(a: number, b: number, cols: number): boolean {
   const ar = Math.floor(a / cols);
@@ -47,7 +55,7 @@ export default function SandboxBoard(props: Props) {
     draftBlocks,
     shaded,
     arrowPaths,
-    highlightedCells = new Set<number>(),
+    highlightedCells = EMPTY_CELLS,
     tool,
     onBlocksChange,
     onDraftBlocksChange,
@@ -352,13 +360,25 @@ export default function SandboxBoard(props: Props) {
     }
   };
 
-  const isSolid = (r: number, c: number): boolean => {
-    if (r < 0 || c < 0 || r >= rows || c >= cols) {
-      return false;
-    }
-    const i = r * cols + c;
-    return !shaded.has(i) && (blocks.has(i) || draftBlocks.has(i));
-  };
+  const hoverPreview = hoveredIndex === null ? "" : previewClass(hoveredIndex);
+
+  const blockCells = useMemo(
+    () =>
+      Array.from({ length: rows * cols }, (_, idx): BlockStyleKey | null => {
+        if (shaded.has(idx) || !(blocks.has(idx) || draftBlocks.has(idx))) {
+          return null;
+        }
+        if (idx === hoveredIndex && hoverPreview) {
+          return PREVIEW_BLOCK_STYLES[hoverPreview] ?? null;
+        }
+        const invalid = highlightedCells.has(idx);
+        if (blocks.has(idx)) {
+          return invalid ? "given-invalid" : "given";
+        }
+        return invalid ? "player-invalid" : "player";
+      }),
+    [rows, cols, shaded, blocks, draftBlocks, highlightedCells, hoveredIndex, hoverPreview],
+  );
 
   return (
     <div className="board-scale-host" ref={hostRef}>
@@ -439,21 +459,10 @@ export default function SandboxBoard(props: Props) {
               const isDraftBlock = draftBlocks.has(idx);
               const isShaded = shaded.has(idx);
               const isInvalid = highlightedCells.has(idx);
-              const joinsFilledUp = !isShaded && idx >= cols && !shaded.has(idx - cols) && (blocks.has(idx - cols) || draftBlocks.has(idx - cols));
-              const joinsFilledRight = !isShaded && (idx % cols) < cols - 1 && !shaded.has(idx + 1) && (blocks.has(idx + 1) || draftBlocks.has(idx + 1));
-              const joinsFilledDown = !isShaded && idx < rows * cols - cols && !shaded.has(idx + cols) && (blocks.has(idx + cols) || draftBlocks.has(idx + cols));
-              const joinsFilledLeft = !isShaded && (idx % cols) > 0 && !shaded.has(idx - 1) && (blocks.has(idx - 1) || draftBlocks.has(idx - 1));
               const joinsShadedUp = isShaded && idx >= cols && shaded.has(idx - cols);
               const joinsShadedRight = isShaded && (idx % cols) < cols - 1 && shaded.has(idx + 1);
               const joinsShadedDown = isShaded && idx < rows * cols - cols && shaded.has(idx + cols);
               const joinsShadedLeft = isShaded && (idx % cols) > 0 && shaded.has(idx - 1);
-              const row = Math.floor(idx / cols);
-              const col = idx % cols;
-              const isSolidCell = !isShaded && (isBlock || isDraftBlock);
-              const notchTL = isSolidCell && joinsFilledUp && joinsFilledLeft && !isSolid(row - 1, col - 1);
-              const notchTR = isSolidCell && joinsFilledUp && joinsFilledRight && !isSolid(row - 1, col + 1);
-              const notchBL = isSolidCell && joinsFilledDown && joinsFilledLeft && !isSolid(row + 1, col - 1);
-              const notchBR = isSolidCell && joinsFilledDown && joinsFilledRight && !isSolid(row + 1, col + 1);
               const className = [
                 "cell",
                 isBlock ? "cell-given-square" : "",
@@ -464,11 +473,7 @@ export default function SandboxBoard(props: Props) {
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",
                 joinsShadedLeft ? "cell-shaded-join-left" : "",
-                joinsFilledUp ? "cell-filled-join-up" : "",
-                joinsFilledRight ? "cell-filled-join-right" : "",
-                joinsFilledDown ? "cell-filled-join-down" : "",
-                joinsFilledLeft ? "cell-filled-join-left" : "",
-                previewClass(idx),
+                idx === hoveredIndex ? hoverPreview : "",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -533,13 +538,11 @@ export default function SandboxBoard(props: Props) {
                   onContextMenu={(event) => event.preventDefault()}
                   data-cell-index={idx}
                 >
-                  <span className="cell-inner" />
-                  {(notchTL || notchTR || notchBL || notchBR) && (
-                    <NotchCorners tl={notchTL} tr={notchTR} bl={notchBL} br={notchBR} />
-                  )}
+                  {blockCells[idx] === null && <span className="cell-inner" />}
                 </button>
               );
             })}
+            <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
         </div>
       </div>

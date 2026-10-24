@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import NotchCorners from "./NotchCorners";
+import BlockCanvas from "./BlockCanvas";
+import { CELL, type BlockStyleKey } from "../lib/blockRender";
 
 type Props = {
   rows: number;
@@ -13,8 +14,6 @@ type Props = {
   dimWhenDisabled?: boolean;
   onChange: (next: Set<number>) => void;
 };
-
-const CELL = 42;
 
 export default function EvolminoBoard({
   rows,
@@ -208,13 +207,23 @@ export default function EvolminoBoard({
     return <polyline key={`p-${i}`} points={points} className="arrow-line" markerEnd="url(#arrowhead)" />;
   });
 
-  const isSolid = (r: number, c: number): boolean => {
-    if (r < 0 || c < 0 || r >= rows || c >= cols) {
-      return false;
-    }
-    const i = r * cols + c;
-    return !givenShaded.has(i) && (lockedFilled.has(i) || filledCells.has(i));
-  };
+  const blockCells = useMemo(
+    () =>
+      Array.from({ length: rows * cols }, (_, idx): BlockStyleKey | null => {
+        if (givenShaded.has(idx)) {
+          return null;
+        }
+        const invalid = highlightedCells.has(idx);
+        if (lockedFilled.has(idx)) {
+          return invalid ? "given-invalid" : "given";
+        }
+        if (filledCells.has(idx)) {
+          return invalid ? "player-invalid" : "player";
+        }
+        return null;
+      }),
+    [rows, cols, givenShaded, lockedFilled, filledCells, highlightedCells],
+  );
 
   return (
     <div className="board-scale-host" ref={hostRef}>
@@ -296,21 +305,11 @@ export default function EvolminoBoard({
             {Array.from({ length: rows * cols }, (_, idx) => {
               const forcedSquare = lockedFilled.has(idx);
               const forcedShade = givenShaded.has(idx);
-              const joinsFilledUp = !forcedShade && idx >= cols && !givenShaded.has(idx - cols) && (lockedFilled.has(idx - cols) || filledCells.has(idx - cols));
-              const joinsFilledRight = !forcedShade && (idx % cols) < cols - 1 && !givenShaded.has(idx + 1) && (lockedFilled.has(idx + 1) || filledCells.has(idx + 1));
-              const joinsFilledDown = !forcedShade && idx < rows * cols - cols && !givenShaded.has(idx + cols) && (lockedFilled.has(idx + cols) || filledCells.has(idx + cols));
-              const joinsFilledLeft = !forcedShade && (idx % cols) > 0 && !givenShaded.has(idx - 1) && (lockedFilled.has(idx - 1) || filledCells.has(idx - 1));
               const joinsShadedUp = forcedShade && idx >= cols && givenShaded.has(idx - cols);
               const joinsShadedRight = forcedShade && (idx % cols) < cols - 1 && givenShaded.has(idx + 1);
               const joinsShadedDown = forcedShade && idx < rows * cols - cols && givenShaded.has(idx + cols);
               const joinsShadedLeft = forcedShade && (idx % cols) > 0 && givenShaded.has(idx - 1);
               const filled = forcedSquare || filledCells.has(idx);
-              const row = Math.floor(idx / cols);
-              const col = idx % cols;
-              const notchTL = filled && joinsFilledUp && joinsFilledLeft && !isSolid(row - 1, col - 1);
-              const notchTR = filled && joinsFilledUp && joinsFilledRight && !isSolid(row - 1, col + 1);
-              const notchBL = filled && joinsFilledDown && joinsFilledLeft && !isSolid(row + 1, col - 1);
-              const notchBR = filled && joinsFilledDown && joinsFilledRight && !isSolid(row + 1, col + 1);
               const klass = [
                 "cell",
                 forcedSquare ? "cell-given-square" : "",
@@ -319,10 +318,6 @@ export default function EvolminoBoard({
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",
                 joinsShadedLeft ? "cell-shaded-join-left" : "",
-                joinsFilledUp ? "cell-filled-join-up" : "",
-                joinsFilledRight ? "cell-filled-join-right" : "",
-                joinsFilledDown ? "cell-filled-join-down" : "",
-                joinsFilledLeft ? "cell-filled-join-left" : "",
                 !forcedShade && !forcedSquare && filled ? "cell-filled" : "",
                 highlightedCells.has(idx) ? "cell-invalid" : "",
               ]
@@ -357,13 +352,11 @@ export default function EvolminoBoard({
                 aria-label={`cell-${idx}`}
                 type="button"
               >
-                <span className="cell-inner" />
-                {(notchTL || notchTR || notchBL || notchBR) && (
-                  <NotchCorners tl={notchTL} tr={notchTR} bl={notchBL} br={notchBR} />
-                )}
+                {blockCells[idx] === null && <span className="cell-inner" />}
               </button>
             );
             })}
+            <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
         </div>
       </div>
