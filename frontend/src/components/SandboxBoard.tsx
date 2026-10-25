@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import BlockCanvas from "./BlockCanvas";
 import { CELL, type BlockStyleKey } from "../lib/blockRender";
+import { edgeConnectedShaded } from "../lib/appUtils";
 
 type Tool = "block" | "draft" | "shaded" | "erase" | "arrow";
 
@@ -201,6 +202,8 @@ export default function SandboxBoard(props: Props) {
     "--board-height": `${boardHeight}px`,
     "--board-scale": String(boardScale),
   } as CSSProperties;
+
+  const openShaded = useMemo(() => edgeConnectedShaded(rows, cols, shaded), [rows, cols, shaded]);
 
   const displayArrowPaths = useMemo(() => {
     if (!draftArrow.length) {
@@ -531,6 +534,7 @@ export default function SandboxBoard(props: Props) {
                 isBlock ? "cell-given-square" : "",
                 !isBlock && isDraftBlock ? "cell-filled" : "",
                 isShaded ? "cell-given-shade" : "",
+                openShaded.has(idx) ? "cell-shade-open" : "",
                 isInvalid ? "cell-invalid" : "",
                 joinsShadedUp ? "cell-shaded-join-up" : "",
                 joinsShadedRight ? "cell-shaded-join-right" : "",
