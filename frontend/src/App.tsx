@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import AppNav from "./components/AppNav";
 import LegacyRulesModal from "./components/LegacyRulesModal";
 import RulesModal from "./components/RulesModal";
+import SiteBackground from "./components/SiteBackground";
 import type { Toast } from "./lib/appTypes";
 import { formatIsoDateInEastern, puzzleNumberForDate, tabFromPath, todayEasternIso } from "./lib/appUtils";
 import { formatDurationAdaptive } from "./lib/time";
@@ -116,11 +117,7 @@ export default function App() {
   if (loading) {
     return (
       <div className="app-shell">
-        <div className="site-bg" aria-hidden="true">
-          <div className="wordle-bg wordle-bg-main" />
-          <div className="wordle-bg wordle-bg-grid" />
-          <div className="wordle-bg wordle-bg-vignette" />
-        </div>
+        <SiteBackground animate={location.pathname === "/"} />
         <main className="page page-topbar">
           <section className="feature-page-shell">
             <div className="feature-card tab-panel">
@@ -136,13 +133,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {!showFullScreen && (
-        <div className="site-bg" aria-hidden="true">
-          <div className="wordle-bg wordle-bg-main" />
-          <div className="wordle-bg wordle-bg-grid" />
-          <div className="wordle-bg wordle-bg-vignette" />
-        </div>
-      )}
+      {/* First child in both returns, so it survives the loading screen and route changes. */}
+      <SiteBackground animate={showFullScreen} />
 
       {!showFullScreen && (
         <AppNav

@@ -23,9 +23,93 @@
   background-image:
     linear-gradient(to right, rgba(171, 203, 255, 0.06) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(171, 203, 255, 0.06) 1px, transparent 1px);
-  background-size: 40px 40px;
+  background-size: var(--bg-cell, 64px) var(--bg-cell, 64px);
   mask-image: radial-gradient(circle at 50% 44%, black 34%, transparent 90%);
   opacity: 0.42;
+}
+
+/* Ambient board: same cell grid as .wordle-bg-grid, anchored top-left. */
+.site-bg-board {
+  overflow: hidden;
+  opacity: 0.42;
+  transition: opacity var(--bg-board-fade) ease;
+}
+
+.site-bg-board-off {
+  opacity: 0;
+}
+
+.site-bg-canvas,
+.site-bg-arrows {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.site-bg-arrow {
+  animation: siteBgArrowIn var(--bg-arrow-draw) ease both;
+}
+
+/* Animations, not transitions: the fills of the draw-in animations would pin their end values. */
+.site-bg-arrow-leaving {
+  animation: siteBgArrowOut var(--bg-arrow-erase) ease both;
+}
+
+/* Reverse of the draw-in: the head goes first, then the line retracts to the tail. */
+.site-bg-arrow-leaving .site-bg-arrow-line {
+  animation: siteBgArrowErase var(--bg-arrow-erase) ease-in-out both;
+}
+
+.site-bg-arrow-leaving .site-bg-arrow-head {
+  animation: siteBgArrowHeadOut 240ms ease-in both;
+}
+
+.site-bg-arrow-line {
+  stroke: #f7b64d;
+  stroke-width: 6;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* Hidden offset overshoots slightly so the round cap leaves no dot at the tail. */
+  stroke-dasharray: 1 2;
+  animation: siteBgArrowDraw var(--bg-arrow-draw) ease-in-out both;
+}
+
+.site-bg-arrow-head {
+  fill: #f7b64d;
+  animation: siteBgArrowHead 240ms ease-out both;
+  animation-delay: calc(var(--bg-arrow-draw) * 0.8);
+}
+
+@keyframes siteBgArrowIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Only softens the last moment of the erase. */
+@keyframes siteBgArrowOut {
+  0%, 85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes siteBgArrowDraw {
+  from { stroke-dashoffset: 1.03; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes siteBgArrowErase {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 1.03; }
+}
+
+@keyframes siteBgArrowHeadOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes siteBgArrowHead {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .wordle-bg-vignette {

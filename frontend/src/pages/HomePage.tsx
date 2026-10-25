@@ -7,11 +7,8 @@ type Props = {
 export default function HomePage({ puzzleNumber, todayLabel, onStartDaily }: Props) {
   return (
     <section className="wordle-landing">
-      <div className="wordle-bg wordle-bg-main" />
-      <div className="wordle-bg wordle-bg-grid" />
-      <div className="wordle-bg wordle-bg-vignette" />
-
-      <div className="wordle-center">
+      {/* data-bg-keepout: the animated background keeps its episodes clear of this block. */}
+      <div className="wordle-center" data-bg-keepout>
         <img src="/evolvle-mark.svg" alt="Evolvle logo" className="wordle-logo" />
         <h1>Evolvle</h1>
         <p className="wordle-description">Solve evolving polyomino puzzles.</p>
