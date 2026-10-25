@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 import base64
 import hashlib
 import json
@@ -41,8 +40,13 @@ class DailyPuzzle:
     solution_cells: set[int]
 
 
-def seed_for_date(puzzle_date: date) -> int:
-    return int(puzzle_date.strftime("%Y%m%d"))
+def seed_for_daily_stage(puzzle_date: str, size: int, attempt: int = 0) -> int:
+    # Hashed rather than YYYYMMDD so a day's seed retries (base, base+1, ...)
+    # can never walk into a neighbouring day's seeds and regenerate its board.
+    # 48 bits keeps overlapping retry ranges vanishingly rare while staying
+    # well under JavaScript's 2**53 safe-integer limit for the payload.
+    digest = hashlib.sha256(f"evolvle:{puzzle_date}:{size}:{attempt}".encode("utf-8")).digest()
+    return 1 + int.from_bytes(digest[:6], "big") % (2**48 - 1_000)
 
 
 def make_daily_puzzle_id(puzzle_date: str, rows: int, cols: int, min_arrows: int) -> str:
@@ -317,6 +321,7 @@ def generate_puzzle(
     verify_time_limit: float,
     seed: int,
     log_prefix: str,
+    board_filter=None,
 ) -> DailyPuzzle:
     t0 = time.perf_counter()
     logger.info("%s generation started (rows=%s cols=%s min_arrows=%s seed=%s)",
@@ -340,6 +345,7 @@ def generate_puzzle(
         max_extra_blocks=1,
         block_count_noise=True,
         param_noise=True,
+        board_filter=board_filter,
     )
     t_board = time.perf_counter()
     logger.info("%s board generated in %.2fs (seed=%s, arrows=%s)",
@@ -408,6 +414,43 @@ def serialize_solution(solution_cells: set[int]) -> str:
 
 def deserialize_solution(solution_json: str) -> set[int]:
     return set(int(x) for x in json.loads(solution_json))
+
+
+def board_fingerprint(rows: int, cols: int, arrow_paths: list[list[int]], solution_cells) -> str:
+    """
+    Identity of a puzzle's board (arrows + solution), independent of which
+    clues carving kept. Canonical over the 8 whole-board rotations/reflections:
+    transforming the entire board moves every shape the same way, so
+    translation-only shape relations are preserved and players see the same
+    puzzle. (This is only for repeat detection, never for shape matching.)
+    """
+    cells = [(int(i) // cols, int(i) % cols) for i in solution_cells]
+    paths = [[(int(i) // cols, int(i) % cols) for i in path] for path in arrow_paths]
+    m, n = rows, cols
+    transforms = [
+        (m, n, lambda r, c: (r, c)),
+        (m, n, lambda r, c: (r, n - 1 - c)),
+        (m, n, lambda r, c: (m - 1 - r, c)),
+        (m, n, lambda r, c: (m - 1 - r, n - 1 - c)),
+        (n, m, lambda r, c: (c, r)),
+        (n, m, lambda r, c: (c, m - 1 - r)),
+        (n, m, lambda r, c: (n - 1 - c, r)),
+        (n, m, lambda r, c: (n - 1 - c, m - 1 - r)),
+    ]
+    forms = []
+    for tr, tc, f in transforms:
+        def index(rc):
+            r, c = f(*rc)
+            return r * tc + c
+        forms.append((
+            tr,
+            tc,
+            tuple(sorted(tuple(index(rc) for rc in path) for path in paths)),
+            tuple(sorted(index(rc) for rc in cells)),
+        ))
+    canonical = min(forms)
+    digest = hashlib.sha256(repr(canonical).encode("utf-8")).hexdigest()[:24]
+    return f"{min(m, n)}x{max(m, n)}:{digest}"
 
 
 def _to_coords(cells: set[int], cols: int) -> set[tuple[int, int]]:
