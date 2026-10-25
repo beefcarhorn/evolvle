@@ -223,7 +223,10 @@ void main() {
     dF[k] = BIG;
     if (!inGrid(c)) continue;
     vec4 t0 = texel(c, 0);
-    float hk = HALF * max(t0.x, 0.0);
+    // A shrinking face decays toward zero without reaching it, and its opacity
+    // (roughly scale squared) underflows to zero first. Drop the geometry with
+    // it: an invisible speck still pulls D to ~0 and draws its neighbours' glow.
+    float hk = t0.y > 0.0 ? HALF * max(t0.x, 0.0) : 0.0;
     h[k] = hk;
     alpha[k] = t0.y;
     eR[k] = t0.z;
