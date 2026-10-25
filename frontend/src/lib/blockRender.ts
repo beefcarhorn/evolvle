@@ -8,7 +8,7 @@ export const RADIUS = 3;
 const SEAM_OVERLAP = 1;
 // Distance either side of the edge between two fused, differently styled
 // cells over which their colours blend. At most CELL / 2.
-export const SEAM_GRADIENT = 12;
+export const SEAM_GRADIENT = 6;
 
 export type BlockStyleKey =
   | "given"
