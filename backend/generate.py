@@ -279,7 +279,7 @@ def maximal_clues(board: Board) -> tuple[set[int], set[int]]:
 def generate_board_with_baseline_uniqueness_retries(
     m: int, n: int, target_fill: float, seed: int | None,
     min_arrows: int, max_retries: int, verify_time_limit: float,
-    verbose: bool = False, **kwargs
+    verbose: bool = False, board_filter=None, **kwargs
 ) -> tuple[Board, int]:
     """
     Generates boards with incrementing seeds until BOTH conditions hold:
@@ -289,6 +289,10 @@ def generate_board_with_baseline_uniqueness_retries(
     This catches structural ambiguities (e.g., extra unconstrained block slots
     along arrow paths) that carving can never remove, because those path cells
     are not legally clueable in the first place.
+
+    board_filter: optional callable(board) -> bool. Boards it rejects are
+    skipped (counted as a used attempt) before the baseline uniqueness solve,
+    e.g. to avoid re-serving a recently used daily board.
     """
     base_seed = seed if seed is not None else random.SystemRandom().randrange(2**31)
     last_status = None
@@ -299,6 +303,12 @@ def generate_board_with_baseline_uniqueness_retries(
                 m, n, target_fill=target_fill, seed=trial_seed,
                 min_arrows=min_arrows, max_retries=1, **kwargs)
         except RuntimeError:
+            continue
+
+        if board_filter is not None and not board_filter(board):
+            if verbose:
+                print(f"  rejected seed {used_seed} before carving: filtered out",
+                      file=sys.stderr)
             continue
 
         given_squares, given_shaded = maximal_clues(board)

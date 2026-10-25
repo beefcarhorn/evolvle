@@ -40,7 +40,7 @@ type Props = {
 const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
   { tool: "block", label: "Block", keybind: "B" },
   { tool: "draft", label: "Draft", keybind: "D" },
-  { tool: "shaded", label: "Shaded", keybind: "S" },
+  { tool: "shaded", label: "Remove", keybind: "R" },
   { tool: "arrow", label: "Arrow", keybind: "A" },
   { tool: "erase", label: "Erase", keybind: "E" },
 ];

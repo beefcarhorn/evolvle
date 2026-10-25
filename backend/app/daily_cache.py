@@ -7,12 +7,23 @@ import os
 from pathlib import Path
 import threading
 
-from .evolmino_service import encode_generated_puzzle_code, generate_puzzle, puzzle_to_payload, seed_for_date
+from .evolmino_service import (
+    board_fingerprint,
+    encode_generated_puzzle_code,
+    generate_puzzle,
+    puzzle_to_payload,
+    seed_for_daily_stage,
+)
 from .time_utils import today_et
 
 
 _CACHE_FORMAT_VERSION = 1
 _process_lock = threading.Lock()
+
+# Minimum days before a daily board (or any rotation/reflection of it) may be
+# served again, per board size. Sizes not listed fall back to the default.
+_REPEAT_COOLDOWN_DAYS = {6: 365, 8: 1095, 10: 1825}
+_DEFAULT_REPEAT_COOLDOWN_DAYS = 365
 
 
 @contextmanager
@@ -49,6 +60,7 @@ def _default_document() -> dict:
         "version": _CACHE_FORMAT_VERSION,
         "updatedAt": None,
         "days": {},
+        "history": {},
     }
 
 
@@ -68,10 +80,15 @@ def _read_document_unlocked(cache_path: str | os.PathLike[str]) -> dict:
     if not isinstance(raw_days, dict):
         raw_days = {}
 
+    raw_history = payload.get("history")
+    if not isinstance(raw_history, dict):
+        raw_history = {}
+
     return {
         "version": _CACHE_FORMAT_VERSION,
         "updatedAt": payload.get("updatedAt"),
         "days": raw_days,
+        "history": {str(fp): str(day) for fp, day in raw_history.items()},
     }
 
 
@@ -152,7 +169,11 @@ def _load_entries_for_date_unlocked(cache_path: str | os.PathLike[str], puzzle_d
     return entries
 
 
-def _write_entries_for_dates_unlocked(cache_path: str | os.PathLike[str], by_date: dict[str, list[dict]]) -> None:
+def _write_entries_for_dates_unlocked(
+    cache_path: str | os.PathLike[str],
+    by_date: dict[str, list[dict]],
+    history: dict[str, str],
+) -> None:
     now = datetime.now(timezone.utc).isoformat()
     document = {
         "version": _CACHE_FORMAT_VERSION,
@@ -161,6 +182,9 @@ def _write_entries_for_dates_unlocked(cache_path: str | os.PathLike[str], by_dat
             day: _entries_to_json(entries)
             for day, entries in sorted(by_date.items())
         },
+        # Kept forever (days outside the window are pruned) so repeats can be
+        # detected long after a day has left the cache.
+        "history": dict(sorted(history.items())),
     }
     _write_document_unlocked(cache_path, document)
 
@@ -215,32 +239,95 @@ def find_cached_daily_entry_by_puzzle_id(
     return None
 
 
+def _record_history(history: dict[str, str], fingerprint: str, puzzle_date: str) -> None:
+    previous = history.get(fingerprint)
+    if previous is None or previous < puzzle_date:
+        history[fingerprint] = puzzle_date
+
+
+def _history_from_days(raw_days: dict) -> dict[str, str]:
+    history: dict[str, str] = {}
+    for day, raw_entries in raw_days.items():
+        for entry in _entries_from_json(raw_entries):
+            payload = entry["payload"]
+            try:
+                fingerprint = board_fingerprint(
+                    int(payload["rows"]),
+                    int(payload["cols"]),
+                    payload["arrowPaths"],
+                    entry["solution"],
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            _record_history(history, fingerprint, str(day))
+    return history
+
+
+def _cooldown_rounds(cooldown: int) -> list[int]:
+    # Full cooldown first; if no fresh board turns up, halve it each round
+    # down to 0 so the daily never fails, it just repeats the least recent board.
+    rounds = []
+    while cooldown > 0:
+        rounds.append(cooldown)
+        cooldown //= 2
+    rounds.append(0)
+    return rounds
+
+
 def generate_daily_entries(
     puzzle_date: str,
     *,
     daily_sizes: list[int],
     daily_min_arrows: int,
     verify_time_limit: float,
+    history: dict[str, str] | None = None,
 ) -> list[dict]:
     try:
-        base_seed = seed_for_date(date.fromisoformat(puzzle_date))
+        target_day = date.fromisoformat(puzzle_date)
     except ValueError:
-        base_seed = seed_for_date(today_et())
+        target_day = today_et()
+    if history is None:
+        history = {}
 
     out: list[dict] = []
     for index, size in enumerate([max(4, int(v)) for v in daily_sizes]):
         rows = size
         cols = size
-        stage_seed = base_seed + (index * 1_000_003)
         min_arrows = max(1, int(daily_min_arrows))
-        puzzle = generate_puzzle(
-            puzzle_date=puzzle_date,
-            rows=rows,
-            cols=cols,
-            min_arrows=min_arrows,
-            verify_time_limit=verify_time_limit,
-            seed=stage_seed,
-            log_prefix=f"[daily-cache {puzzle_date}]",
+        cooldown = _REPEAT_COOLDOWN_DAYS.get(size, _DEFAULT_REPEAT_COOLDOWN_DAYS)
+        rounds = _cooldown_rounds(cooldown)
+
+        puzzle = None
+        for attempt, window in enumerate(rounds):
+            def board_filter(board, window=window) -> bool:
+                fingerprint = board_fingerprint(
+                    board.m, board.n, [arrow.path for arrow in board.arrows], board.squares()
+                )
+                last_used = history.get(fingerprint)
+                if last_used is None:
+                    return True
+                return abs((target_day - date.fromisoformat(last_used)).days) >= window
+
+            try:
+                puzzle = generate_puzzle(
+                    puzzle_date=puzzle_date,
+                    rows=rows,
+                    cols=cols,
+                    min_arrows=min_arrows,
+                    verify_time_limit=verify_time_limit,
+                    seed=seed_for_daily_stage(target_day.isoformat(), size, attempt),
+                    log_prefix=f"[daily-cache {puzzle_date}]",
+                    board_filter=board_filter if window > 0 else None,
+                )
+                break
+            except RuntimeError:
+                if attempt == len(rounds) - 1:
+                    raise
+
+        _record_history(
+            history,
+            board_fingerprint(puzzle.rows, puzzle.cols, puzzle.arrow_paths, puzzle.solution_cells),
+            target_day.isoformat(),
         )
         puzzle_id = encode_generated_puzzle_code(
             rows=puzzle.rows,
@@ -289,6 +376,12 @@ def prewarm_cached_daily_entries(
             if not isinstance(raw_days, dict):
                 raw_days = {}
 
+            # Stored history, plus every day still in the cache (backfills
+            # caches written before history existed).
+            history = dict(document.get("history") or {})
+            for fingerprint, day in _history_from_days(raw_days).items():
+                _record_history(history, fingerprint, day)
+
             for target in targets:
                 existing_entries = _entries_from_json(raw_days.get(target))
                 if existing_entries:
@@ -300,9 +393,10 @@ def prewarm_cached_daily_entries(
                     daily_sizes=daily_sizes,
                     daily_min_arrows=daily_min_arrows,
                     verify_time_limit=verify_time_limit,
+                    history=history,
                 )
                 generated += 1
 
-            _write_entries_for_dates_unlocked(cache_path, by_date)
+            _write_entries_for_dates_unlocked(cache_path, by_date, history)
 
     return generated

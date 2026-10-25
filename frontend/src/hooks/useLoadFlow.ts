@@ -163,11 +163,10 @@ export function useLoadFlow(params: Params) {
       return;
     }
 
+    // Manual (create-screen) codes have no stored solution, so the server 404s.
+    // With null, checkSubmission validates against the rules alone, the same
+    // check the auto-solve effect above already runs for these puzzles.
     const solutionCells = await ensureLoadSolutionCells(loadPuzzle);
-    if (!solutionCells) {
-      showError("Could not validate solution right now.");
-      return;
-    }
 
     const validation = checkSubmission({
       rows: loadPuzzle.rows,

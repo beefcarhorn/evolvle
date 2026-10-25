@@ -290,6 +290,27 @@
 .cell-given-shade.cell-shade-open.cell-shaded-join-down { border-bottom-color: transparent; }
 .cell-given-shade.cell-shade-open.cell-shaded-join-left { border-left-color: transparent; }
 
+/* Sandbox only: removed cells on the board edge trace the board outline with
+   a dashed line at the edge's 2px width, bridging the gap between empty cells.
+   One SVG line per run of cells keeps the dashes continuous; the 7px period
+   divides CELL, so every run's pattern lines up with the grid. */
+.removed-outline {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.removed-outline-line {
+  stroke: #2c3f56;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.removed-outline-line-invalid {
+  stroke: #a35d78;
+}
+
 /* ---------- Hover / paint previews (sandbox) ---------- */
 
 .cell-preview-block {
