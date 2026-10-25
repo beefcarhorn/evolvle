@@ -6,13 +6,13 @@ const DAILY_NUMBERING_START_DATE = "2026-10-17";
 const EASTERN_TIME_ZONE = "America/New_York";
 
 const ISSUE_MESSAGE_BY_CODE: Record<string, string> = {
-  missing_given_square: "Some required clue squares are missing.",
-  filled_given_shaded: "Some shaded clue cells must remain empty.",
-  block_without_arrow: "A block must touch an arrow anchor.",
-  block_multiple_anchors: "A block cannot touch multiple arrow anchors.",
-  arrow_too_few_blocks: "At least one arrow has fewer than two blocks.",
-  shape_not_plus_one: "A block does not match previous-shape-plus-one growth.",
-  count_mismatch: "Your filled cell count is incorrect.",
+  missing_given_square: "Gray tiles can't be removed.",
+  filled_given_shaded: "Shapes can't cover removed tiles.",
+  block_without_arrow: "Every shape needs exactly one tile on an arrow. This shape has none.",
+  block_multiple_anchors: "Every shape needs exactly one tile on an arrow. This shape has more than one.",
+  arrow_too_few_blocks: "Every arrow needs at least two shapes attached to it.",
+  shape_not_plus_one: "Along an arrow, each shape must be an exact copy of the one before it (not rotated or flipped), plus one extra tile.",
+  count_mismatch: "Your shapes follow every rule, but this isn't the puzzle's solution.",
 };
 
 function easternDateParts(value: Date): { year: string; month: string; day: string } {

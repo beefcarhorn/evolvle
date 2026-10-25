@@ -40,6 +40,41 @@ function adjacent(a: number, b: number, cols: number): boolean {
   return Math.abs(ar - br) + Math.abs(ac - bc) === 1;
 }
 
+type OutlineSegment = { x1: number; y1: number; x2: number; y2: number; invalid: boolean };
+
+/**
+ * Dashed lines along the board edge wherever removed (shaded) cells leave a gap
+ * in it. Each run of consecutive removed cells along a side is one line, so the
+ * dash pattern stays continuous across cells.
+ */
+function removedEdgeOutline(rows: number, cols: number, shaded: Set<number>, invalid: Set<number>): OutlineSegment[] {
+  const segments: OutlineSegment[] = [];
+  // Centre of the 2px outer border, measured in from the board edge.
+  const inset = 1;
+  const sides: Array<{ length: number; cell: (i: number) => number; line: (from: number, to: number) => [number, number, number, number] }> = [
+    { length: cols, cell: (i) => i, line: (a, b) => [a, inset, b, inset] },
+    { length: cols, cell: (i) => (rows - 1) * cols + i, line: (a, b) => [a, rows * CELL - inset, b, rows * CELL - inset] },
+    { length: rows, cell: (i) => i * cols, line: (a, b) => [inset, a, inset, b] },
+    { length: rows, cell: (i) => i * cols + cols - 1, line: (a, b) => [cols * CELL - inset, a, cols * CELL - inset, b] },
+  ];
+  for (const side of sides) {
+    let start = -1;
+    for (let i = 0; i <= side.length; i += 1) {
+      const idx = i < side.length ? side.cell(i) : -1;
+      const continues = start >= 0 && idx >= 0 && shaded.has(idx) && invalid.has(idx) === invalid.has(side.cell(start));
+      if (start >= 0 && !continues) {
+        const [x1, y1, x2, y2] = side.line(start * CELL, i * CELL);
+        segments.push({ x1, y1, x2, y2, invalid: invalid.has(side.cell(start)) });
+        start = -1;
+      }
+      if (start < 0 && idx >= 0 && shaded.has(idx)) {
+        start = i;
+      }
+    }
+  }
+  return segments;
+}
+
 function findArrowContaining(arrowPaths: number[][], idx: number): number {
   return arrowPaths.findIndex((path) => path.includes(idx));
 }
@@ -391,6 +426,11 @@ export default function SandboxBoard(props: Props) {
     [rows, cols, shaded, blocks, draftBlocks, highlightedCells, hoveredIndex, hoverPreview],
   );
 
+  const removedOutline = useMemo(
+    () => removedEdgeOutline(rows, cols, shaded, highlightedCells),
+    [rows, cols, shaded, highlightedCells],
+  );
+
   return (
     <div className="board-scale-host" ref={hostRef}>
       <div className="board-scale-shell" style={boardScaleStyle}>
@@ -565,6 +605,20 @@ export default function SandboxBoard(props: Props) {
                 </button>
               );
             })}
+            {removedOutline.length > 0 && (
+              <svg width={boardWidth} height={boardHeight} className="removed-outline" aria-hidden="true">
+                {removedOutline.map((segment) => (
+                  <line
+                    key={`${segment.x1},${segment.y1},${segment.x2},${segment.y2}`}
+                    x1={segment.x1}
+                    y1={segment.y1}
+                    x2={segment.x2}
+                    y2={segment.y2}
+                    className={segment.invalid ? "removed-outline-line removed-outline-line-invalid" : "removed-outline-line"}
+                  />
+                ))}
+              </svg>
+            )}
             <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
         </div>

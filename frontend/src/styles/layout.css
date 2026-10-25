@@ -318,8 +318,8 @@
 }
 
 .create-tool-symbol-shaded {
-  border: 2px solid transparent;
-  background: #6c7f95;
+  border: 2px dashed #6c7f95;
+  background: transparent;
 }
 
 .create-tool-symbol-arrow {

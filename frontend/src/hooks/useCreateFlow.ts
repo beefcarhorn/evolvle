@@ -239,7 +239,7 @@ export function useCreateFlow(params: Params) {
           setSandboxTool("block");
           return;
         }
-        if (key === "s") {
+        if (key === "r") {
           event.preventDefault();
           setSandboxTool("shaded");
           return;
@@ -347,7 +347,7 @@ export function useCreateFlow(params: Params) {
 
     if (submitted.length === 0) {
       setSandboxIssues([]);
-      setSandboxResult("Add at least one block before checking.");
+      setSandboxResult("Draw at least one shape before checking.");
       return;
     }
     if (sandboxArrows.length === 0) {
@@ -386,13 +386,6 @@ export function useCreateFlow(params: Params) {
       givenShaded: Array.from(sandboxShaded),
       arrowPaths: sandboxArrows,
     };
-
-    if (payload.givenSquares.length === 0) {
-      setSandboxIssues([]);
-      setSandboxResult("Add at least one block before creating a code.");
-      showError("Board needs at least one block before creating a code.");
-      return;
-    }
 
     if (payload.arrowPaths.length === 0) {
       setSandboxIssues([]);
