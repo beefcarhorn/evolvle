@@ -16,20 +16,19 @@ import {
 
 type Params = {
   pathname: string;
-  setLoading: (next: boolean) => void;
-  setBusyMessage: (message: string) => void;
   showError: (message: string) => void;
   showSuccess: (message: string) => void;
 };
 
 export function useCreateFlow(params: Params) {
-  const { pathname, setLoading, setBusyMessage, showError, showSuccess } = params;
+  const { pathname, showError, showSuccess } = params;
 
   const [sandboxRows, setSandboxRows] = useState("8");
   const [sandboxCols, setSandboxCols] = useState("8");
   const [sandboxRowsError, setSandboxRowsError] = useState<string | null>(null);
   const [sandboxColsError, setSandboxColsError] = useState<string | null>(null);
   const [sandboxTool, setSandboxTool] = useState<SandboxTool>("block");
+  const [sandboxSaving, setSandboxSaving] = useState(false);
   const [sandboxBlocks, setSandboxBlocks] = useState<Set<number>>(new Set());
   const [sandboxDraftBlocks, setSandboxDraftBlocks] = useState<Set<number>>(new Set());
   const [sandboxShaded, setSandboxShaded] = useState<Set<number>>(new Set());
@@ -239,7 +238,7 @@ export function useCreateFlow(params: Params) {
           setSandboxTool("block");
           return;
         }
-        if (key === "r") {
+        if (key === "s") {
           event.preventDefault();
           setSandboxTool("shaded");
           return;
@@ -377,6 +376,9 @@ export function useCreateFlow(params: Params) {
   }
 
   async function createSandboxPuzzle() {
+    if (sandboxSaving) {
+      return;
+    }
     const rows = sandboxRowsValue;
     const cols = sandboxColsValue;
     const payload = {
@@ -405,8 +407,7 @@ export function useCreateFlow(params: Params) {
     setSandboxIssues([]);
     setSandboxResult("");
 
-    setLoading(true);
-    setBusyMessage("Saving sandbox puzzle...");
+    setSandboxSaving(true);
     try {
       const next = await createManualPuzzle(payload);
       setLatestCreateCode(next.puzzleId);
@@ -415,7 +416,7 @@ export function useCreateFlow(params: Params) {
     } catch (err) {
       showError((err as Error).message);
     } finally {
-      setLoading(false);
+      setSandboxSaving(false);
     }
   }
 
@@ -446,6 +447,7 @@ export function useCreateFlow(params: Params) {
   }
 
   return {
+    sandboxSaving,
     sandboxRows,
     sandboxRowsValue,
     updateSandboxRows,

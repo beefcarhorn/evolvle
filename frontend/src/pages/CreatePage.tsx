@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import BlockLoader from "../components/BlockLoader";
 import SandboxBoard from "../components/SandboxBoard";
 import CodeBox from "../components/CodeBox";
 import type { SandboxTool } from "../lib/appTypes";
@@ -30,6 +31,8 @@ type Props = {
   sandboxIssues: ValidationIssue[];
   sandboxResult: string;
   onCreateSandbox: () => void;
+  /** Create Code is waiting on the server. */
+  saving: boolean;
   onCheckSolution: () => void;
   latestCreateCode: string;
   onCopyCreateCode: () => void;
@@ -40,7 +43,7 @@ type Props = {
 const TOOLS: Array<{ tool: SandboxTool; label: string; keybind: string }> = [
   { tool: "block", label: "Block", keybind: "B" },
   { tool: "draft", label: "Draft", keybind: "D" },
-  { tool: "shaded", label: "Remove", keybind: "R" },
+  { tool: "shaded", label: "Shaded", keybind: "S" },
   { tool: "arrow", label: "Arrow", keybind: "A" },
   { tool: "erase", label: "Erase", keybind: "E" },
 ];
@@ -151,7 +154,10 @@ export default function CreatePage(props: Props) {
             Clear
           </button>
           <button onClick={props.onCheckSolution}>Check Solution</button>
-          <button onClick={props.onCreateSandbox}>Create Code</button>
+          <button onClick={props.onCreateSandbox} disabled={props.saving} className={props.saving ? "btn-busy" : undefined}>
+            {props.saving && <BlockLoader size="sm" />}
+            {props.saving ? "Creating..." : "Create Code"}
+          </button>
         </div>
 
         {props.sandboxResult && <div className="result">{props.sandboxResult}</div>}
@@ -163,7 +169,12 @@ export default function CreatePage(props: Props) {
           </ul>
         )}
 
-        <CodeBox code={props.latestCreateCode} onCopy={props.onCopyCreateCode} onCopyLink={props.onCopyCreateLink} />
+        <CodeBox
+          code={props.latestCreateCode}
+          pending={props.saving}
+          onCopy={props.onCopyCreateCode}
+          onCopyLink={props.onCopyCreateLink}
+        />
       </div>
     </section>
   );

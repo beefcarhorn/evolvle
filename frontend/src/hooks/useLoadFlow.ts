@@ -10,15 +10,13 @@ type Params = {
   pathname: string;
   search: string;
   navigate: NavigateFunction;
-  setLoading: (next: boolean) => void;
-  setBusyMessage: (message: string) => void;
   showError: (message: string) => void;
   showSuccess: (message: string) => void;
   pushErrorToast: (message: string) => void;
 };
 
 export function useLoadFlow(params: Params) {
-  const { pathname, search, navigate, setLoading, setBusyMessage, showError, showSuccess, pushErrorToast } = params;
+  const { pathname, search, navigate, showError, showSuccess, pushErrorToast } = params;
 
   const [loadPuzzle, setLoadPuzzle] = useState<PuzzlePayload | null>(null);
   const [loadFilled, setLoadFilled] = useState<Set<number>>(new Set());
@@ -27,6 +25,9 @@ export function useLoadFlow(params: Params) {
   const [shareCode, setShareCode] = useState("");
   const [loadSolutionCells, setLoadSolutionCells] = useState<Set<number> | null>(null);
   const [loadSolutionReady, setLoadSolutionReady] = useState(false);
+  const [loadBusy, setLoadBusy] = useState(false);
+  // Mirrors loadBusy for the URL effect, whose closure can hold a stale value.
+  const loadBusyRef = useRef(false);
 
   const lastLoadedCodeFromUrlRef = useRef<string | null>(null);
   const loadSolutionRequestTokenRef = useRef(0);
@@ -136,12 +137,12 @@ export function useLoadFlow(params: Params) {
 
   async function loadByCodeValue(rawCode: string, options?: { skipUrlSync?: boolean }) {
     const code = rawCode.trim();
-    if (!code) {
+    if (!code || loadBusyRef.current) {
       return;
     }
     lastLoadedCodeFromUrlRef.current = code;
-    setLoading(true);
-    setBusyMessage("Loading puzzle by code...");
+    loadBusyRef.current = true;
+    setLoadBusy(true);
     try {
       const next = await fetchPuzzleByCode(code);
       setShareCode(code);
@@ -154,7 +155,8 @@ export function useLoadFlow(params: Params) {
       pushErrorToast("Failed to load puzzle.");
       showError((err as Error).message);
     } finally {
-      setLoading(false);
+      loadBusyRef.current = false;
+      setLoadBusy(false);
     }
   }
 
@@ -199,6 +201,7 @@ export function useLoadFlow(params: Params) {
   }
 
   return {
+    loadBusy,
     shareCode,
     setShareCode,
     loadByCode,

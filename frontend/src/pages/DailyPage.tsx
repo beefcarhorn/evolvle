@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import BlockLoader from "../components/BlockLoader";
 import EvolminoBoard from "../components/EvolminoBoard";
 import { collectIssueArrows } from "../lib/appUtils";
 import type { DailyChallengePayload, ValidationIssue } from "../lib/types";
@@ -21,6 +22,10 @@ function collectIssueCells(issues: ValidationIssue[]): Set<number> {
 
 type Props = {
   challenge: DailyChallengePayload | null;
+  /** Today's challenge is still being fetched. */
+  loading: boolean;
+  /** Check or Give Up is waiting on the server. */
+  actionBusy: boolean;
   unavailableMessage?: string;
   activeStageIndex: number;
   filled: Set<number>;
@@ -57,6 +62,37 @@ export default function DailyPage(props: Props) {
   const challengeFinishedWithGiveUp = props.challengeFinished && !allSolved;
   const boardLocked = props.statusLoading || (!props.hasStarted && !allSolved) || stage === null;
   const canShowDailyActions = props.hasStarted && !props.challengeFinished && stage !== null && props.stageSolveSeconds[props.activeStageIndex] === null;
+
+  if (props.loading && !props.challenge) {
+    // Same layout as the unstarted challenge, so the real one drops in without a jump.
+    return (
+      <section className="daily-page-shell daily-play-wrap daily-play-wrap-single">
+        <h1 className="daily-page-title daily-page-title-spacer" aria-label="Daily Challenge"> </h1>
+        <section className="daily-play daily-play-plain" aria-busy="true">
+          <div className="daily-stage-nav">
+            <div className="daily-stage-pills">
+              {[0, 1, 2].map((index) => (
+                <span key={index} className="daily-stage-pill daily-stage-pill-skeleton" />
+              ))}
+            </div>
+          </div>
+
+          <div className="timer-row timer-row-readonly">
+            <span className="timer-label">Total Time</span>
+            <span className="timer-value">--:--</span>
+          </div>
+
+          <div className="daily-board-shell daily-board-shell-locked daily-board-shell-loading">
+            <div className="daily-board-overlay" role="status" aria-live="polite">
+              <BlockLoader />
+              <h3>Loading Today's Puzzle</h3>
+              <p className="meta-line">Fetching the daily boards...</p>
+            </div>
+          </div>
+        </section>
+      </section>
+    );
+  }
 
   if (!props.challenge || !stage) {
     return (
@@ -198,9 +234,16 @@ export default function DailyPage(props: Props) {
 
           {canShowDailyActions && (
             <div className="actions actions-centered daily-focus-actions">
-              <button onClick={props.onCheck} disabled={props.statusLoading}>Check Solution</button>
-              <button onClick={props.onReset} disabled={props.statusLoading}>Reset</button>
-              <button onClick={props.onGiveUp} disabled={props.statusLoading}>Give Up</button>
+              <button
+                onClick={props.onCheck}
+                disabled={props.statusLoading || props.actionBusy}
+                className={props.actionBusy ? "btn-busy" : undefined}
+              >
+                {props.actionBusy && <BlockLoader size="sm" />}
+                Check Solution
+              </button>
+              <button onClick={props.onReset} disabled={props.statusLoading || props.actionBusy}>Reset</button>
+              <button onClick={props.onGiveUp} disabled={props.statusLoading || props.actionBusy}>Give Up</button>
             </div>
           )}
 

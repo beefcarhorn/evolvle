@@ -19,8 +19,6 @@ import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "../l
 import { DAILY_HISTORY_KEY, dailyProgressKey, readJson, writeJson } from "../lib/storage";
 
 type Params = {
-  setLoading: (next: boolean) => void;
-  setBusyMessage: (message: string) => void;
   showError: (message: string) => void;
   showSuccess: (message: string) => void;
 };
@@ -43,7 +41,7 @@ function solveTimeEmoji(seconds: number): string {
 }
 
 export function useDailyFlow(params: Params) {
-  const { setLoading, setBusyMessage, showError, showSuccess } = params;
+  const { showError, showSuccess } = params;
 
   const [dailyChallenge, setDailyChallenge] = useState<DailyChallengePayload | null>(null);
   const [dailyFilledByStage, setDailyFilledByStage] = useState<Set<number>[]>([]);
@@ -59,6 +57,10 @@ export function useDailyFlow(params: Params) {
   const [dailyChallengeStarted, setDailyChallengeStarted] = useState(false);
   const [dailyClockTick, setDailyClockTick] = useState(0);
   const [dailyStatusLoading, setDailyStatusLoading] = useState(false);
+  /** True until the first fetch of today's challenge settles. */
+  const [dailyLoading, setDailyLoading] = useState(true);
+  /** A Check or Give Up waiting on the solution endpoint. */
+  const [dailyActionBusy, setDailyActionBusy] = useState(false);
   const [winModalOpen, setWinModalOpen] = useState(false);
   const [giveUpConfirmOpen, setGiveUpConfirmOpen] = useState(false);
   const [lastSolveSeconds, setLastSolveSeconds] = useState<number | null>(null);
@@ -132,7 +134,7 @@ export function useDailyFlow(params: Params) {
         dailySolutionCacheRef.current.set(puzzleId, solved);
         return solved;
       } catch {
-        dailySolutionCacheRef.current.set(puzzleId, null);
+        // Not cached, so a later Check or Give Up retries after a network blip.
         return null;
       } finally {
         dailySolutionPendingRef.current.delete(puzzleId);
@@ -215,8 +217,7 @@ export function useDailyFlow(params: Params) {
   }
 
   async function loadDaily() {
-    setLoading(true);
-    setBusyMessage("Preparing daily challenge...");
+    setDailyLoading(true);
     try {
       const next = await fetchTodayPuzzle(today);
       setDailyUnavailableMessage("");
@@ -231,7 +232,7 @@ export function useDailyFlow(params: Params) {
         showError(message);
       }
     } finally {
-      setLoading(false);
+      setDailyLoading(false);
     }
   }
 
@@ -393,11 +394,17 @@ export function useDailyFlow(params: Params) {
   }
 
   async function onCheckDaily() {
-    if (!dailyPuzzle || !dailyChallenge) {
+    if (!dailyPuzzle || !dailyChallenge || dailyActionBusy) {
       return;
     }
 
-    const solutionCells = await getDailySolutionCells(dailyPuzzle.puzzleId);
+    setDailyActionBusy(true);
+    let solutionCells: Set<number> | null = null;
+    try {
+      solutionCells = await getDailySolutionCells(dailyPuzzle.puzzleId);
+    } finally {
+      setDailyActionBusy(false);
+    }
     if (!solutionCells) {
       showError("Could not validate solution right now.");
       return;
@@ -524,14 +531,19 @@ export function useDailyFlow(params: Params) {
 
     setGiveUpConfirmOpen(false);
 
-    let solutionCells: number[] = [];
+    // Usually already cached by the auto-check, so the reveal is instant.
+    setDailyActionBusy(true);
+    let solved: Set<number> | null = null;
     try {
-      const response = await fetchPuzzleSolution(dailyPuzzle.puzzleId);
-      solutionCells = response.filledCells;
-    } catch (err) {
-      showError((err as Error).message || "Could not reveal solution.");
+      solved = await getDailySolutionCells(dailyPuzzle.puzzleId);
+    } finally {
+      setDailyActionBusy(false);
+    }
+    if (!solved) {
+      showError("Could not reveal solution.");
       return;
     }
+    const solutionCells = Array.from(solved);
 
     setDailyStageSolveSeconds((prev) => prev.map((value, index) => (index === dailyActiveStageIndex ? "gave_up" : value)));
     const solutionSet = new Set(solutionCells);
@@ -653,6 +665,8 @@ export function useDailyFlow(params: Params) {
     dailyTransitionDirection,
     dailyHasStarted,
     dailyStatusLoading,
+    dailyLoading,
+    dailyActionBusy,
     setActiveDailyFilled,
     onCheckDaily,
     onGiveUpDaily,

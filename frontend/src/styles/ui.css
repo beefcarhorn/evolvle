@@ -538,6 +538,19 @@
   pointer-events: none;
 }
 
+.rules-ghost {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  transform-origin: center;
+}
+
+.rules-ghost-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .rules-page-text {
   margin: 0.2rem 0 0;
   max-width: 22rem;
@@ -546,6 +559,22 @@
   font-size: 1.05rem;
   line-height: 1.45;
   animation: fadeIn 220ms ease;
+}
+
+.rules-page-caption {
+  margin: 0.5rem 0 0;
+  max-width: 22rem;
+  min-height: 4.4em;
+  text-align: center;
+  color: #ffb3c4;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.rules-page-caption-visible {
+  opacity: 1;
 }
 
 .rules-page-text-only .rules-page-text {
@@ -747,5 +776,135 @@
   to {
     transform: translateX(-50%) translateY(0);
     opacity: 1;
+  }
+}
+
+/* ---------- Loading states ----------
+   Requests show progress in place instead of replacing the page. */
+
+/* 2x2 block whose tiles fill in clockwise, in the player-block colours. */
+.block-loader {
+  --tile: 11px;
+  --gap: 3px;
+  display: inline-grid;
+  grid-template-columns: repeat(2, var(--tile));
+  gap: var(--gap);
+  flex: none;
+}
+
+.block-loader-sm {
+  --tile: 6px;
+  --gap: 2px;
+}
+
+.block-loader > span {
+  width: var(--tile);
+  height: var(--tile);
+  border: 2px solid #69c5ff;
+  border-radius: 3px;
+  background: #142738;
+  box-shadow: 0 0 6px rgb(84 171 231 / 45%);
+  animation: blockLoaderFill 1.2s ease-in-out infinite;
+}
+
+.block-loader-sm > span {
+  border-width: 1.5px;
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+/* Grid order is TL, TR, BL, BR; delays run clockwise from the top left. */
+.block-loader > span:nth-child(2) { animation-delay: 0.15s; }
+.block-loader > span:nth-child(4) { animation-delay: 0.3s; }
+.block-loader > span:nth-child(3) { animation-delay: 0.45s; }
+
+@keyframes blockLoaderFill {
+  0%, 100% { opacity: 0.18; transform: scale(0.6); }
+  25%, 60% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-loader > span {
+    animation-name: blockLoaderFade;
+  }
+
+  @keyframes blockLoaderFade {
+    0%, 100% { opacity: 0.35; }
+    25%, 60% { opacity: 1; }
+  }
+}
+
+.btn-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  cursor: progress;
+  border-color: #4e7199;
+}
+
+/* Daily: placeholder pills and board while today's challenge is fetched. */
+.daily-stage-pill-skeleton {
+  min-height: 46px;
+  background: linear-gradient(100deg, rgba(15, 24, 36, 0.86) 30%, rgba(43, 66, 94, 0.7) 50%, rgba(15, 24, 36, 0.86) 70%);
+  background-size: 300% 100%;
+  animation: skeletonSheen 1.6s ease-in-out infinite;
+}
+
+@keyframes skeletonSheen {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+.daily-board-shell-loading {
+  min-height: 300px;
+}
+
+.daily-board-shell-loading .daily-board-overlay {
+  gap: 0.35rem;
+  background: transparent;
+}
+
+.daily-board-shell-loading .block-loader {
+  margin-bottom: 0.4rem;
+}
+
+/* Create: code box while a code is being generated. */
+.code-box-placeholder {
+  justify-content: center;
+  color: #9eb1c7;
+  font-size: 0.92rem;
+}
+
+.code-box-pending {
+  opacity: 0.55;
+  transition: opacity 140ms ease;
+}
+
+/* Load: board area while a code is fetched. */
+.load-pending {
+  margin-top: 0.65rem;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  border: 1px solid #2c445f;
+  border-radius: 12px;
+  background: rgba(9, 14, 22, 0.84);
+  color: #9eb1c7;
+  font-size: 0.92rem;
+}
+
+.load-play-pane-pending {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daily-stage-pill-skeleton {
+    animation: none;
   }
 }

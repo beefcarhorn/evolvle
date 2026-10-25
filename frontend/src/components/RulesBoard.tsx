@@ -1,12 +1,16 @@
 import { useEffect, useRef } from "react";
 import EvolminoBoard from "./EvolminoBoard";
+import RulesGhostShape from "./RulesGhostShape";
 import { RULES_BOARD, type RulesBoardSpec } from "../lib/rulesBoard";
+import type { RulesGhost } from "../lib/rulesScripts";
 
 type Props = {
   board?: RulesBoardSpec;
   filledCells?: Set<number>;
   highlightedCells?: Set<number>;
   highlightedArrows?: Set<number>;
+  ghost?: RulesGhost;
+  ghostLanded?: boolean;
 };
 
 const NO_CELLS = new Set<number>();
@@ -18,6 +22,8 @@ export default function RulesBoard({
   filledCells = NO_CELLS,
   highlightedCells = NO_CELLS,
   highlightedArrows = NO_CELLS,
+  ghost,
+  ghostLanded = false,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
 
@@ -39,6 +45,12 @@ export default function RulesBoard({
         highlightedArrows={highlightedArrows}
         disabled
         dimWhenDisabled={false}
+        overlay={
+          ghost && (
+            // Keyed by the copied tiles so a new copy starts fresh while a landing one keeps its element.
+            <RulesGhostShape key={ghost.cells.join(",")} ghost={ghost} cols={board.cols} landed={ghostLanded} />
+          )
+        }
         onChange={noop}
       />
     </div>

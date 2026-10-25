@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import BlockCanvas from "./BlockCanvas";
 import { CELL, type BlockStyleKey } from "../lib/blockRender";
 import { edgeConnectedShaded } from "../lib/appUtils";
@@ -14,6 +14,8 @@ type Props = {
   highlightedArrows?: Set<number>;
   disabled?: boolean;
   dimWhenDisabled?: boolean;
+  /** Drawn over the board in unscaled board px. */
+  overlay?: ReactNode;
   onChange: (next: Set<number>) => void;
 };
 
@@ -30,6 +32,7 @@ export default function EvolminoBoard({
   highlightedArrows = NO_ARROWS,
   disabled = false,
   dimWhenDisabled = true,
+  overlay,
   onChange,
 }: Props) {
   // Several boards can be on screen at once (e.g. the rules modal over the daily board).
@@ -395,6 +398,7 @@ export default function EvolminoBoard({
             })}
             <BlockCanvas rows={rows} cols={cols} cells={blockCells} scale={boardScale} />
           </div>
+          {overlay}
         </div>
       </div>
       {scrollIndicator.visible && (

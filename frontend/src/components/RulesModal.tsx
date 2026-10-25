@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import RulesBoard from "./RulesBoard";
 import { useRulesScript } from "../hooks/useRulesScript";
 import { CONFUSED_BOARD, type RulesBoardSpec } from "../lib/rulesBoard";
@@ -43,7 +43,13 @@ const RULES_PAGES: RulesPage[] = [
     offersConfused: true,
   },
   // Only reachable through "I'm confused"; "Previous" returns to the page above.
-  { text: "Bottom shape wrong.", script: CONFUSED_SCRIPT, board: CONFUSED_BOARD, nextLabel: "Got it", closes: true },
+  {
+    text: "Each shape is an exact copy of the shape above it (no turning or flipping), plus one new tile.",
+    script: CONFUSED_SCRIPT,
+    board: CONFUSED_BOARD,
+    nextLabel: "Got it",
+    closes: true,
+  },
 ];
 
 const CONFUSED_PAGE_INDEX = RULES_PAGES.length - 1;
@@ -53,6 +59,16 @@ export default function RulesModal({ onClose }: Props) {
   const page = RULES_PAGES[pageIndex];
   const isFirst = pageIndex === 0;
   const frame = useRulesScript(page.script ?? STATIC_EMPTY_SCRIPT);
+  const hasCaptions = page.script?.some((step) => step.caption) ?? false;
+  // Once a caption is revealed it stays for the rest of the page, through script loops.
+  const captionRef = useRef({ pageIndex, text: "" });
+  if (captionRef.current.pageIndex !== pageIndex) {
+    captionRef.current = { pageIndex, text: "" };
+  }
+  if (frame.caption) {
+    captionRef.current.text = frame.caption;
+  }
+  const caption = captionRef.current.text;
 
   const goNext = () => {
     if (page.closes) {
@@ -76,9 +92,14 @@ export default function RulesModal({ onClose }: Props) {
               filledCells={frame.filled}
               highlightedCells={frame.highlighted}
               highlightedArrows={frame.highlightedArrows}
+              ghost={frame.ghost}
+              ghostLanded={frame.ghostLanded}
             />
           )}
           <p key={pageIndex} className="rules-page-text">{page.text}</p>
+          {hasCaptions && (
+            <p className={caption ? "rules-page-caption rules-page-caption-visible" : "rules-page-caption"}>{caption}</p>
+          )}
         </div>
 
         <div className="rules-pager">

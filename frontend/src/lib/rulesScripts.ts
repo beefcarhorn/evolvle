@@ -22,7 +22,24 @@ export type RulesFrame = {
   highlighted: Set<number>;
   /** Arrows drawn red, as indices into the board's arrowPaths (0 = top-left, 1 = bottom). */
   highlightedArrows: Set<number>;
+  /** A copy of some blue tiles sliding (and maybe rotating) across the board. */
+  ghost?: RulesGhost;
+  /** The ghost has arrived; it rests at its destination and fades out. */
+  ghostLanded?: boolean;
+  /** Extra text under the page text; it fades in on the first frame that has it and then stays. */
+  caption?: string;
   holdMs: number;
+};
+
+export type RulesGhost = {
+  /** Tiles copied, at their starting positions. */
+  cells: number[];
+  /** Offset in cells from the starting bounding box to the destination one. */
+  dx: number;
+  dy: number;
+  /** Degrees, about the centre of the copied tiles' bounding box. */
+  rotate?: number;
+  moveMs: number;
 };
 
 export type RulesScript = RulesFrame[];
@@ -30,9 +47,23 @@ export type RulesScript = RulesFrame[];
 function frame(
   filled: number[],
   holdMs: number,
-  { cells = [], arrows = [] }: { cells?: number[]; arrows?: number[] } = {},
+  {
+    cells = [],
+    arrows = [],
+    ghost,
+    ghostLanded,
+    caption,
+  }: { cells?: number[]; arrows?: number[]; ghost?: RulesGhost; ghostLanded?: boolean; caption?: string } = {},
 ): RulesFrame {
-  return { filled: new Set(filled), highlighted: new Set(cells), highlightedArrows: new Set(arrows), holdMs };
+  return {
+    filled: new Set(filled),
+    highlighted: new Set(cells),
+    highlightedArrows: new Set(arrows),
+    ghost,
+    ghostLanded,
+    caption,
+    holdMs,
+  };
 }
 
 export const STATIC_EMPTY_SCRIPT: RulesScript = [frame([], 0)];
@@ -120,10 +151,71 @@ export const GROWTH_SCRIPT: RulesScript = [...GROWTH_FRAMES, ...GROWTH_FRAMES.sl
 
 /**
  * "I'm confused" page, on CONFUSED_BOARD (12 rows x 5 cols, index = row * 5 + col).
- * Static: shapes of size 1 to 5 down the single arrow. Each grows correctly from
- * the one above, except the bottom shape, which is a mirror image and drawn red.
+ * Builds shapes of size 1 to 5 down the single arrow. Each step slides a copy
+ * of the latest shape to where the next one goes, then adds one tile to it.
+ * The last copy has to rotate 180 degrees to fit, so the bottom shape is drawn
+ * red: rotations don't count. Then the tiles fade out one at a time, bottom up.
  */
-const CONFUSED_BOTTOM_SHAPE = [46, 51, 52, 53, 56];
-const CONFUSED_BLUE_TILES = [2, 11, 12, 18, 22, 23, 33, 36, 37, 38, ...CONFUSED_BOTTOM_SHAPE];
+const CONFUSED_SHAPES = [[2], [11, 12], [18, 22, 23], [33, 36, 37, 38], [46, 51, 52, 53, 56]];
+const CONFUSED_BOTTOM_SHAPE = CONFUSED_SHAPES[CONFUSED_SHAPES.length - 1];
 
-export const CONFUSED_SCRIPT: RulesScript = [frame(CONFUSED_BLUE_TILES, 0, { cells: CONFUSED_BOTTOM_SHAPE })];
+/** How each shape's copy travels to the next shape, and the tile added after it lands. */
+const CONFUSED_STEPS: Array<{ ghost: RulesGhost; added: number }> = [
+  { ghost: { cells: CONFUSED_SHAPES[0], dx: 0, dy: 2, moveMs: 900 }, added: 11 },
+  { ghost: { cells: CONFUSED_SHAPES[1], dx: 1, dy: 2, moveMs: 1000 }, added: 18 },
+  { ghost: { cells: CONFUSED_SHAPES[2], dx: 0, dy: 3, moveMs: 1000 }, added: 36 },
+  { ghost: { cells: CONFUSED_SHAPES[3], dx: 0, dy: 4, rotate: 180, moveMs: 1600 }, added: 46 },
+];
+
+/** Where a ghost's tiles end up: rotated within their bounding box, then offset. */
+function ghostDestination({ cells, dx, dy, rotate = 0 }: RulesGhost, cols: number): number[] {
+  const rows = cells.map((cell) => Math.floor(cell / cols));
+  const columns = cells.map((cell) => cell % cols);
+  const [top, bottom] = [Math.min(...rows), Math.max(...rows)];
+  const [left, right] = [Math.min(...columns), Math.max(...columns)];
+  const flipped = ((rotate % 360) + 360) % 360 === 180;
+  return cells.map((_, i) => {
+    const r = flipped ? top + bottom - rows[i] : rows[i];
+    const c = flipped ? left + right - columns[i] : columns[i];
+    return (r + dy) * cols + c + dx;
+  });
+}
+
+const CONFUSED_COLS = 5;
+const LANDED_HOLD_MS = 500;
+const GROWN_HOLD_MS = 900;
+const FADE_STEP_MS = 147;
+
+const CONFUSED_CAPTION =
+  "The top four shapes follow the rule. The bottom shape only fits if the copy is rotated, and rotating isn't allowed, so it's wrong.";
+
+function buildConfusedScript(): RulesScript {
+  const frames: RulesFrame[] = [frame([], 800), frame(CONFUSED_SHAPES[0], GROWN_HOLD_MS)];
+  let filled = [...CONFUSED_SHAPES[0]];
+  CONFUSED_STEPS.forEach(({ ghost, added }, i) => {
+    const last = i === CONFUSED_STEPS.length - 1;
+    // The ghost rests briefly where it lands before the next frame swaps in real tiles.
+    frames.push(frame(filled, ghost.moveMs + 150, { ghost }));
+    const landed = ghostDestination(ghost, CONFUSED_COLS);
+    filled = [...filled, ...landed];
+    frames.push(frame(filled, LANDED_HOLD_MS, { ghost, ghostLanded: true, cells: last ? landed : [] }));
+    filled = [...filled, added];
+    frames.push(
+      last
+        ? frame(filled, 7000, { cells: CONFUSED_BOTTOM_SHAPE, caption: CONFUSED_CAPTION })
+        : frame(filled, GROWN_HOLD_MS),
+    );
+  });
+  // Remove one tile at a time, bottom up, so the shapes vanish largest to smallest.
+  // Removing the last tile loops back to the empty first frame.
+  const removalOrder = [...filled].sort((a, b) => b - a);
+  removalOrder.slice(0, -1).forEach((_, i) => {
+    const remaining = removalOrder.slice(i + 1);
+    frames.push(
+      frame(remaining, FADE_STEP_MS, { cells: CONFUSED_BOTTOM_SHAPE.filter((cell) => remaining.includes(cell)) }),
+    );
+  });
+  return frames;
+}
+
+export const CONFUSED_SCRIPT: RulesScript = buildConfusedScript();

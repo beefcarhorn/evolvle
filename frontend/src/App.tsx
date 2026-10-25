@@ -27,8 +27,6 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [loading, setLoading] = useState(true);
-  const [busyMessage, setBusyMessage] = useState("Preparing daily challenge...");
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastQueue, setToastQueue] = useState<Toast[]>([]);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
@@ -47,15 +45,11 @@ export default function App() {
 
   const createFlow = useCreateFlow({
     pathname: location.pathname,
-    setLoading,
-    setBusyMessage,
     showError,
     showSuccess,
   });
 
   const dailyFlow = useDailyFlow({
-    setLoading,
-    setBusyMessage,
     showError,
     showSuccess,
   });
@@ -64,8 +58,6 @@ export default function App() {
     pathname: location.pathname,
     search: location.search,
     navigate,
-    setLoading,
-    setBusyMessage,
     showError,
     showSuccess,
     pushErrorToast,
@@ -114,26 +106,10 @@ export default function App() {
   const landingDateLabel = formatIsoDateInEastern(today, "long");
   const landingPuzzleNumber = puzzleNumberForDate(today);
 
-  if (loading) {
-    return (
-      <div className="app-shell">
-        <SiteBackground animate={location.pathname === "/"} />
-        <main className="page page-topbar">
-          <section className="feature-page-shell">
-            <div className="feature-card tab-panel">
-              <p className="meta-line">{busyMessage}</p>
-            </div>
-          </section>
-        </main>
-      </div>
-    );
-  }
-
   const showFullScreen = location.pathname === "/";
 
   return (
     <div className="app-shell">
-      {/* First child in both returns, so it survives the loading screen and route changes. */}
       <SiteBackground animate={showFullScreen} />
 
       {!showFullScreen && (
@@ -162,6 +138,8 @@ export default function App() {
             element={
               <DailyPage
                 challenge={dailyFlow.dailyChallenge}
+                loading={dailyFlow.dailyLoading}
+                actionBusy={dailyFlow.dailyActionBusy}
                 unavailableMessage={dailyFlow.dailyUnavailableMessage}
                 activeStageIndex={dailyFlow.dailyActiveStageIndex}
                 filled={dailyFlow.dailyFilled}
@@ -213,6 +191,7 @@ export default function App() {
                 sandboxIssues={createFlow.sandboxIssues}
                 sandboxResult={createFlow.sandboxResult}
                 onCreateSandbox={() => void createFlow.createSandboxPuzzle()}
+                saving={createFlow.sandboxSaving}
                 onCheckSolution={createFlow.checkSandboxSolution}
                 latestCreateCode={createFlow.latestCreateCode}
                 onCopyCreateCode={() => void createFlow.copyCreateCodeToClipboard()}
@@ -228,6 +207,7 @@ export default function App() {
                 shareCode={loadFlow.shareCode}
                 setShareCode={loadFlow.setShareCode}
                 onLoadByCode={() => void loadFlow.loadByCode()}
+                busy={loadFlow.loadBusy}
                 puzzle={loadFlow.loadPuzzle}
                 filled={loadFlow.loadFilled}
                 issues={loadFlow.loadIssues}
