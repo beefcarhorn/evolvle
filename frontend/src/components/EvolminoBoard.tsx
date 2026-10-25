@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import BlockCanvas from "./BlockCanvas";
 import { CELL, type BlockStyleKey } from "../lib/blockRender";
-import { edgeConnectedShaded } from "../lib/appUtils";
 
 type Props = {
   rows: number;
@@ -51,7 +50,6 @@ export default function EvolminoBoard({
   const lastDragCellRef = useRef<number | null>(null);
 
   const lockedFilled = useMemo(() => new Set(givenSquares), [givenSquares]);
-  const openShaded = useMemo(() => edgeConnectedShaded(rows, cols, givenShaded), [rows, cols, givenShaded]);
   const boardWidth = cols * CELL;
   const boardHeight = rows * CELL;
 
@@ -350,7 +348,6 @@ export default function EvolminoBoard({
                 edgeLeft ? "cell-edge-left" : "",
                 forcedSquare ? "cell-given-square" : "",
                 forcedShade ? "cell-given-shade" : "",
-                openShaded.has(idx) ? "cell-shade-open" : "",
                 joinsShadedUp ? "cell-shaded-join-up" : "",
                 joinsShadedRight ? "cell-shaded-join-right" : "",
                 joinsShadedDown ? "cell-shaded-join-down" : "",

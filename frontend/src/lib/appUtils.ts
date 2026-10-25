@@ -181,32 +181,6 @@ export function setsEqual(a: Set<number>, b: Set<number>): boolean {
   return true;
 }
 
-/** Shaded cells joined to the board edge through a 4-connected chain of shaded cells. */
-export function edgeConnectedShaded(rows: number, cols: number, shaded: Set<number>): Set<number> {
-  const open = new Set<number>();
-  const stack: number[] = [];
-  for (const idx of shaded) {
-    const r = Math.floor(idx / cols);
-    const c = idx % cols;
-    if (r === 0 || c === 0 || r === rows - 1 || c === cols - 1) {
-      open.add(idx);
-      stack.push(idx);
-    }
-  }
-  while (stack.length > 0) {
-    const idx = stack.pop()!;
-    const c = idx % cols;
-    const neighbours = [idx - cols, idx + cols, c > 0 ? idx - 1 : -1, c < cols - 1 ? idx + 1 : -1];
-    for (const next of neighbours) {
-      if (next >= 0 && next < rows * cols && shaded.has(next) && !open.has(next)) {
-        open.add(next);
-        stack.push(next);
-      }
-    }
-  }
-  return open;
-}
-
 export function arrowPathsEqual(a: number[][], b: number[][]): boolean {
   if (a.length !== b.length) {
     return false;

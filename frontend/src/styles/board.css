@@ -230,11 +230,12 @@
 .cell-edge-down .cell-inner { bottom: 3px; }
 .cell-edge-left .cell-inner { left: 3px; }
 
-/* ---------- Given shaded cells ---------- */
+/* ---------- Given shaded cells ----------
+   Cut out of the grid wherever they are: the page background shows through,
+   framed by the grid lines on the outside of each shaded region. */
 
 .cell-given-shade {
-  border-color: #4a5c71;
-  background: #6c7f95;
+  background: transparent;
 }
 
 .cell-given-shade .cell-inner {
@@ -243,52 +244,26 @@
   bottom: 0;
   left: 0;
   border-radius: 0;
-  background-color: #6c7f95;
-  box-shadow: none;
-}
-
-.cell-given-shade.cell-shaded-join-up { border-top-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-right { border-right-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-down { border-bottom-color: #6c7f95; }
-.cell-given-shade.cell-shaded-join-left { border-left-color: #6c7f95; }
-
-.cell-given-shade.cell-invalid { border-color: #a35d78; }
-
-.cell-given-shade.cell-invalid .cell-inner {
-  border-color: #ff9fbd;
-  background-color: #8f4e67;
-  box-shadow: inset 0 0 0 1px rgb(105 57 76 / 95%);
-}
-
-.cell-given-shade.cell-invalid.cell-shaded-join-up { border-top-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-right { border-right-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-down { border-bottom-color: #8f4e67; }
-.cell-given-shade.cell-invalid.cell-shaded-join-left { border-left-color: #8f4e67; }
-
-/* Shaded regions that reach the board edge are cut out of the grid instead:
-   the page background shows through, framed where they meet other cells. */
-
-.cell-given-shade.cell-shade-open {
-  border-color: var(--grid);
-  background: transparent;
-}
-
-.cell-given-shade.cell-shade-open .cell-inner {
   border-color: transparent;
   background-color: transparent;
   box-shadow: none;
 }
 
-.cell-given-shade.cell-shade-open.cell-invalid { border-color: #a35d78; }
+.cell-given-shade.cell-shaded-join-up { border-top-color: transparent; }
+.cell-given-shade.cell-shaded-join-right { border-right-color: transparent; }
+.cell-given-shade.cell-shaded-join-down { border-bottom-color: transparent; }
+.cell-given-shade.cell-shaded-join-left { border-left-color: transparent; }
 
-.cell-given-shade.cell-shade-open.cell-invalid .cell-inner {
+.cell-given-shade.cell-invalid { border-color: #a35d78; }
+
+.cell-given-shade.cell-invalid .cell-inner {
   background-color: rgb(143 78 103 / 30%);
 }
 
-.cell-given-shade.cell-shade-open.cell-shaded-join-up { border-top-color: transparent; }
-.cell-given-shade.cell-shade-open.cell-shaded-join-right { border-right-color: transparent; }
-.cell-given-shade.cell-shade-open.cell-shaded-join-down { border-bottom-color: transparent; }
-.cell-given-shade.cell-shade-open.cell-shaded-join-left { border-left-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-up { border-top-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-right { border-right-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-down { border-bottom-color: transparent; }
+.cell-given-shade.cell-invalid.cell-shaded-join-left { border-left-color: transparent; }
 
 /* Sandbox only: removed cells on the board edge trace the board outline with
    a dashed line at the edge's 2px width, bridging the gap between empty cells.
@@ -337,9 +312,10 @@
   --glow-a: 0;
 }
 
+/* Remove preview: just the outline, never a gray fill. */
 .cell-preview-shaded {
   border-color: #617593;
-  background: #5f7287;
+  background: transparent;
 }
 
 .cell-preview-shaded .cell-inner {
@@ -349,7 +325,7 @@
   left: 0;
   border-radius: 0;
   border-color: transparent;
-  background-color: #5f7287;
+  background-color: transparent;
   box-shadow: none;
 }
 
