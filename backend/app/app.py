@@ -23,7 +23,7 @@ from .evolmino_service import (
     generate_puzzle,
     puzzle_to_payload,
 )
-from .time_utils import today_et, today_et_iso
+from .time_utils import today_et_iso
 
 
 def create_app() -> Flask:
@@ -46,15 +46,10 @@ def create_app() -> Flask:
         },
     )
 
+    # No generation at startup: it blocks every worker until it finishes, so
+    # restarts fail their health checks. The nightly cron job (prewarm_daily.py)
+    # fills the cache, and /api/puzzle/today generates in the background if a day is missing.
     daily_cache_path = settings.daily_cache_path
-    prewarm_cached_daily_entries(
-        daily_cache_path,
-        start_date=today_et(),
-        days=3,
-        daily_sizes=settings.daily_sizes,
-        daily_min_arrows=settings.daily_min_arrows,
-        verify_time_limit=settings.daily_verify_time_limit,
-    )
     warmed_dates = cached_daily_dates(daily_cache_path)
     logger.info(
         "[daily-cache] loaded %s day(s) from %s: %s",
