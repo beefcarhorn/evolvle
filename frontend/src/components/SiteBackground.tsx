@@ -207,7 +207,8 @@ export default function SiteBackground({ animate }: Props) {
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         const next = measureGrid();
-        if (next.rows !== director.rows || next.cols !== director.cols) {
+        // A shorter viewport (e.g. the mobile URL bar showing) is still covered, so only reset on growth.
+        if (next.rows > director.rows || next.cols !== director.cols) {
           reset();
         }
       }, RESIZE_DEBOUNCE_MS);

@@ -110,8 +110,13 @@ function dedupeIssues(issues: ValidationIssue[]): ValidationIssue[] {
   return out;
 }
 
-export function validateSubmission(payload: ValidationPayload, submitted: Set<number>): ValidationIssue[] {
-  const grouped: Record<"clue" | "anchor" | "block_count" | "shape", ValidationIssue[]> = {
+/** Issue groups, in the order validateSubmission reports them. */
+export type RuleGroup = "clue" | "anchor" | "block_count" | "shape";
+
+const RULE_GROUPS: RuleGroup[] = ["clue", "anchor", "block_count", "shape"];
+
+function collectIssueGroups(payload: ValidationPayload, submitted: Set<number>): Record<RuleGroup, ValidationIssue[]> {
+  const grouped: Record<RuleGroup, ValidationIssue[]> = {
     clue: [],
     anchor: [],
     block_count: [],
@@ -208,13 +213,28 @@ export function validateSubmission(payload: ValidationPayload, submitted: Set<nu
     }
   });
 
-  for (const key of ["clue", "anchor", "block_count", "shape"] as const) {
+  return grouped;
+}
+
+/** Issues from the first group that has any; [] means the board follows every rule. */
+export function validateSubmission(payload: ValidationPayload, submitted: Set<number>): ValidationIssue[] {
+  const grouped = collectIssueGroups(payload, submitted);
+  for (const key of RULE_GROUPS) {
     if (grouped[key].length > 0) {
       return dedupeIssues(grouped[key]);
     }
   }
 
   return [];
+}
+
+/**
+ * Every issue from the given groups at once, ignoring the rest. The rules
+ * walkthrough uses this to check only the rules taught so far.
+ */
+export function validateRuleGroups(payload: ValidationPayload, submitted: Set<number>, groups: RuleGroup[]): ValidationIssue[] {
+  const grouped = collectIssueGroups(payload, submitted);
+  return dedupeIssues(groups.flatMap((key) => grouped[key]));
 }
 
 export function validateCreateBoardContents(payload: ValidationPayload): ValidationIssue[] {

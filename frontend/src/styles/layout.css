@@ -2,6 +2,7 @@
   position: relative;
   display: block;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .site-bg {

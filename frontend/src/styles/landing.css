@@ -1,6 +1,8 @@
 .wordle-landing {
   position: relative;
-  min-height: 100dvh;
+  /* Exactly the visible viewport: any overflow lets mobile scroll and collapse the URL bar. */
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: grid;
   place-items: center;
