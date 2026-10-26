@@ -521,6 +521,32 @@
   text-align: center;
 }
 
+/* Close button on the right, balanced by an empty first column so the title stays centred. */
+.rules-title-row {
+  display: grid;
+  grid-template-columns: 34px 1fr 34px;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+
+.rules-title-row h3 {
+  grid-column: 2;
+  margin: 0;
+}
+
+.rules-close {
+  grid-column: 3;
+  background: transparent;
+  border-color: transparent;
+  color: #9fb4cc;
+}
+
+.rules-close:hover {
+  border-color: #324258;
+  color: #dbe8f6;
+}
+
 /* Fixed height so the pager doesn't jump between pages with and without a board. */
 .rules-page {
   min-height: 20.5rem;
@@ -536,6 +562,55 @@
 .rules-board {
   width: 100%;
   pointer-events: none;
+}
+
+.rules-board-playable {
+  pointer-events: auto;
+}
+
+.rules-page-label {
+  margin: 0 0 0.35rem;
+  color: #f7b64d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  animation: fadeIn 220ms ease;
+}
+
+.rules-puzzle {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rules-puzzle-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0.35rem 0 0.4rem;
+}
+
+.rules-puzzle-message {
+  margin: 0;
+  max-width: 17rem;
+  text-align: center;
+  color: #9fb4cc;
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+.rules-puzzle-solved {
+  color: #7fe0a0;
+  font-weight: 700;
+  animation: fadeIn 220ms ease;
+}
+
+.rules-puzzle-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .rules-ghost {
@@ -618,6 +693,12 @@
   white-space: nowrap;
   background: linear-gradient(145deg, #3a71ff, #2f57d1);
   border-color: #5b84ef;
+}
+
+/* Locked until the practice board is solved. */
+.rules-pager-next:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Three buttons on the last page don't fit at full width on small phones. */
