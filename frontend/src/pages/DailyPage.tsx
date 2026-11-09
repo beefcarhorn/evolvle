@@ -199,7 +199,7 @@ export default function DailyPage(props: Props) {
             {!props.statusLoading && !props.hasStarted && !allSolved && (
               <div className="daily-board-overlay">
                 <h3>Start Daily Challenge</h3>
-                <p className="meta-line">Solve 6×6, 8×8, then 10×10.</p>
+                <p className="meta-line">Solve 6×6, 7×7, then 8×8.</p>
                 <button onClick={props.onStartTimer}>Start Challenge</button>
               </div>
             )}

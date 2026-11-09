@@ -187,7 +187,7 @@ const GROWN_HOLD_MS = 900;
 const FADE_STEP_MS = 147;
 
 const CONFUSED_CAPTION =
-  "The top four shapes follow the rule. The bottom shape only fits if the copy is rotated, and rotating isn't allowed, so it's wrong.";
+  "The top four shapes follow the rule. Turning or flipping isn't allowed, so the bottom shape is wrong.";
 
 function buildConfusedScript(): RulesScript {
   const frames: RulesFrame[] = [frame([], 800), frame(CONFUSED_SHAPES[0], GROWN_HOLD_MS)];
