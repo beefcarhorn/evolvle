@@ -7,7 +7,9 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from app.daily_cache import _cooldown_rounds, _history_from_days, generate_daily_entries  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from app.daily_cache import _STRUCTURE_TIERS, _cooldown_rounds, _history_from_days, generate_daily_entries  # noqa: E402
 from app.evolmino_service import board_fingerprint, seed_for_daily_stage  # noqa: E402
 
 # A real 6x6 daily that was served on both 2026-10-25 and 2026-10-26 under the
@@ -110,7 +112,7 @@ class SeedTests(unittest.TestCase):
         seeds = sorted(
             seed_for_daily_stage((start + timedelta(days=d)).isoformat(), size, attempt)
             for d in range(730)
-            for size in (6, 8, 10)
+            for size in (6, 7, 8)
             for attempt in range(3)
         )
         for lo, hi in zip(seeds, seeds[1:]):
@@ -149,6 +151,27 @@ class DailyRepeatTests(unittest.TestCase):
         for size, fingerprints in seen.items():
             self.assertEqual(len(set(fingerprints)), len(fingerprints), size)
         self.assertEqual(len(history), 6)
+
+
+
+def _fake_board(*shapes_per_arrow):
+    return SimpleNamespace(arrows=[SimpleNamespace(blocks=[[0]] * n) for n in shapes_per_arrow])
+
+
+class StructureTierTests(unittest.TestCase):
+    def _first_tier(self, board):
+        for name, check in _STRUCTURE_TIERS[8]:
+            if check is None or check(board):
+                return name
+
+    def test_eight_by_eight_tier_order(self):
+        self.assertEqual(self._first_tier(_fake_board(2, 3, 2)), "3+ arrows, one with 3+ shapes")
+        self.assertEqual(self._first_tier(_fake_board(2, 2, 2)), "3+ arrows")
+        self.assertEqual(self._first_tier(_fake_board(2, 3)), "2 arrows, one with 3+ shapes")
+        self.assertEqual(self._first_tier(_fake_board(2, 2)), "any")
+
+    def test_eight_by_eight_always_has_a_fallback(self):
+        self.assertIsNone(_STRUCTURE_TIERS[8][-1][1])
 
 
 if __name__ == "__main__":

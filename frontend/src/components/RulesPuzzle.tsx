@@ -56,7 +56,7 @@ export default function RulesPuzzle({ board, rules, filled, onFilledChange }: Pr
       </div>
       <div className="rules-puzzle-status">
         <p className={solved ? "rules-puzzle-message rules-puzzle-solved" : "rules-puzzle-message"} aria-live="polite">
-          {solved ? "Solved! Take a look, then continue." : "Tap or drag to place blue tiles. Red means a rule is broken."}
+          {solved ? "Solved!" : "Tap or drag to place blue tiles. Red means a rule is broken."}
         </p>
         <button
           type="button"

@@ -29,7 +29,7 @@ def load_settings() -> Settings:
     )
     cors_origins = [part.strip() for part in raw_origins.split(",") if part.strip()]
 
-    raw_daily_sizes = os.getenv("DAILY_SIZES", "6,8,10")
+    raw_daily_sizes = os.getenv("DAILY_SIZES", "6,7,8")
     parsed_daily_sizes: list[int] = []
     for part in raw_daily_sizes.split(","):
         value = part.strip()
@@ -40,7 +40,7 @@ def load_settings() -> Settings:
         except ValueError:
             continue
     if not parsed_daily_sizes:
-        parsed_daily_sizes = [6, 8, 10]
+        parsed_daily_sizes = [6, 7, 8]
 
     raw_daily_cache_path = os.getenv("DAILY_CACHE_PATH", "").strip()
 

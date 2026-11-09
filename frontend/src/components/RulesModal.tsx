@@ -41,7 +41,7 @@ type PageBase = {
   id: PageId;
   /** Small heading above the text, e.g. "Rule 1". */
   label?: string;
-  text: string;
+  text?: string;
   nextLabel: string;
   /** Where "Next" goes; defaults to the following page. */
   next?: PageId;
@@ -66,6 +66,8 @@ type PuzzlePage = PageBase & {
   board: RulesBoardSpec;
   /** The rules taught so far; "Next" stays locked until the board passes them. */
   rules: RuleGroup[];
+  /** How many of RULE_SUMMARIES to list under the board. */
+  activeRules: number;
 };
 
 type RulesPage = InfoPage | PuzzlePage;
@@ -73,6 +75,13 @@ type RulesPage = InfoPage | PuzzlePage;
 const RULE_1_GROUPS: RuleGroup[] = ["clue", "anchor"];
 const RULE_2_GROUPS: RuleGroup[] = [...RULE_1_GROUPS, "block_count"];
 const ALL_RULE_GROUPS: RuleGroup[] = [...RULE_2_GROUPS, "shape"];
+
+/** Short reminders listed on practice pages, in the order the rules are taught. */
+const RULE_SUMMARIES = [
+  "One arrow tile per shape.",
+  "At least two shapes per arrow.",
+  "Along the arrow, each shape is the one before it plus one tile.",
+];
 
 const RULES_PAGES: RulesPage[] = [
   { kind: "info", id: "board", text: "The board starts with arrows and gray tiles.", script: STATIC_EMPTY_SCRIPT, nextLabel: "Next" },
@@ -88,7 +97,7 @@ const RULES_PAGES: RulesPage[] = [
     kind: "info",
     id: "rule-1",
     label: "Rule 1",
-    text: "Every shape must have exactly one tile on an arrow (no more, no less).",
+    text: "Every shape has exactly one tile on an arrow.",
     script: ONE_ARROW_TILE_SCRIPT,
     nextLabel: "Try it",
   },
@@ -96,16 +105,16 @@ const RULES_PAGES: RulesPage[] = [
     kind: "puzzle",
     id: "rule-1-practice",
     label: "Rule 1 · Practice",
-    text: "Connect every gray tile to an arrow so each shape has exactly one arrow tile.",
     board: RULE_1_PRACTICE_BOARD,
     rules: RULE_1_GROUPS,
+    activeRules: 1,
     nextLabel: "Continue",
   },
   {
     kind: "info",
     id: "rule-2",
     label: "Rule 2",
-    text: "Every arrow must have at least two shapes attached to it.",
+    text: "Every arrow needs at least two shapes.",
     script: TWO_SHAPES_PER_ARROW_SCRIPT,
     nextLabel: "Try it",
   },
@@ -113,16 +122,16 @@ const RULES_PAGES: RulesPage[] = [
     kind: "puzzle",
     id: "rule-2-practice",
     label: "Rule 2 · Practice",
-    text: "Give every arrow at least two shapes, and keep rule 1: one arrow tile per shape.",
     board: RULE_2_PRACTICE_BOARD,
     rules: RULE_2_GROUPS,
+    activeRules: 2,
     nextLabel: "Continue",
   },
   {
     kind: "info",
     id: "rule-3-intro",
     label: "Rule 3",
-    text: "Get ready for the most important rule of Evolvle.",
+    text: "The most important rule.",
     script: null,
     nextLabel: "I'm ready",
   },
@@ -130,7 +139,7 @@ const RULES_PAGES: RulesPage[] = [
     kind: "info",
     id: "rule-3",
     label: "Rule 3",
-    text: "Along an arrow's path, each shape must be an exact copy of the earlier shape, but with one single additional tile added on.",
+    text: "Following the arrow, each shape is a copy of the one before it, plus one tile.",
     script: GROWTH_SCRIPT,
     nextLabel: "Try it",
     next: "final-practice",
@@ -141,7 +150,7 @@ const RULES_PAGES: RulesPage[] = [
     kind: "info",
     id: "confused",
     label: "Rule 3",
-    text: "Each shape is an exact copy of the shape above it (no turning or flipping), plus one new tile.",
+    text: "Each shape is the one above it plus one tile. No turning or flipping.",
     script: CONFUSED_SCRIPT,
     board: CONFUSED_BOARD,
     nextLabel: "Try it",
@@ -150,9 +159,9 @@ const RULES_PAGES: RulesPage[] = [
     kind: "puzzle",
     id: "final-practice",
     label: "Final Practice",
-    text: "Now all three rules at once. Follow the arrow: each shape is the one before it plus one tile.",
     board: FINAL_PRACTICE_BOARD,
     rules: ALL_RULE_GROUPS,
+    activeRules: 3,
     nextLabel: "Finish",
     previous: "rule-3",
     closes: true,
@@ -232,7 +241,14 @@ export default function RulesModal({ onClose }: Props) {
               />
             )
           )}
-          <p key={pageIndex} className="rules-page-text">{page.text}</p>
+          {page.text && <p key={pageIndex} className="rules-page-text">{page.text}</p>}
+          {page.kind === "puzzle" && (
+            <ol key={`rules-${pageIndex}`} className="rules-active-list">
+              {RULE_SUMMARIES.slice(0, page.activeRules).map((summary) => (
+                <li key={summary}>{summary}</li>
+              ))}
+            </ol>
+          )}
           {hasCaptions && (
             <p className={caption ? "rules-page-caption rules-page-caption-visible" : "rules-page-caption"}>{caption}</p>
           )}

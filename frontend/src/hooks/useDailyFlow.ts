@@ -589,7 +589,7 @@ export function useDailyFlow(params: Params) {
     const puzzleDate = dailyChallenge?.date ?? today;
     const puzzleDateLabel = formatIsoDateInEastern(puzzleDate, "short");
     const puzzleNumber = puzzleNumberForDate(puzzleDate);
-    const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "8×8", "10×10"];
+    const stageLabels = dailyChallenge?.stages.map((stage) => stage.stageLabel || `${stage.rows}×${stage.cols}`) ?? ["6×6", "7×7", "8×8"];
     const stageLines = stageLabels.map((label, index) => {
       const outcome = dailyStageSolveSeconds[index] ?? null;
       if (isStageSolved(outcome)) {

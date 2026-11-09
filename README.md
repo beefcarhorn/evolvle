@@ -33,7 +33,7 @@ python prewarm_daily.py --days 3
 ```
 
 This generates/stores today + the next N-1 days in the persisted daily cache file.
-Each daily now prewarms three challenge boards: `6x6`, `8x8`, and `10x10`.
+Each daily now prewarms three challenge boards: `6x6`, `7x7`, and `8x8`.
 
 You can also run the included cron helper script:
 

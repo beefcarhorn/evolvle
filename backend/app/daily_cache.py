@@ -22,8 +22,34 @@ _process_lock = threading.Lock()
 
 # Minimum days before a daily board (or any rotation/reflection of it) may be
 # served again, per board size. Sizes not listed fall back to the default.
-_REPEAT_COOLDOWN_DAYS = {6: 365, 8: 1095, 10: 1825}
+_REPEAT_COOLDOWN_DAYS = {6: 365, 7: 730, 8: 1095}
 _DEFAULT_REPEAT_COOLDOWN_DAYS = 365
+
+
+def _arrows_at_least(count: int):
+    return lambda board: len(board.arrows) >= count
+
+
+def _arrow_with_shapes_at_least(count: int):
+    return lambda board: any(len(arrow.blocks) >= count for arrow in board.arrows)
+
+
+def _all_of(*checks):
+    return lambda board: all(check(board) for check in checks)
+
+
+# Board-structure preferences per size, most wanted first. Each cooldown round
+# tries every tier in order; the final None tier accepts any board so the
+# daily can never fail to generate. Sizes not listed accept any board.
+_STRUCTURE_TIERS = {
+    8: [
+        ("3+ arrows, one with 3+ shapes", _all_of(_arrows_at_least(3), _arrow_with_shapes_at_least(3))),
+        ("3+ arrows", _arrows_at_least(3)),
+        ("2 arrows, one with 3+ shapes", _all_of(_arrows_at_least(2), _arrow_with_shapes_at_least(3))),
+        ("any", None),
+    ],
+}
+_ANY_STRUCTURE = [("any", None)]
 
 
 @contextmanager
@@ -263,6 +289,15 @@ def _history_from_days(raw_days: dict) -> dict[str, str]:
     return history
 
 
+def _entry_size(entry: dict) -> int | None:
+    payload = entry.get("payload", {})
+    try:
+        rows, cols = int(payload["rows"]), int(payload["cols"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return rows if rows == cols else None
+
+
 def _cooldown_rounds(cooldown: int) -> list[int]:
     # Full cooldown first; if no fresh board turns up, halve it each round
     # down to 0 so the daily never fails, it just repeats the least recent board.
@@ -281,7 +316,10 @@ def generate_daily_entries(
     daily_min_arrows: int,
     verify_time_limit: float,
     history: dict[str, str] | None = None,
+    reuse_entries: list[dict] | None = None,
 ) -> list[dict]:
+    """Generate one entry per size. Boards in `reuse_entries` whose size is
+    still wanted are kept as-is (only their stage index/label is updated)."""
     try:
         target_day = date.fromisoformat(puzzle_date)
     except ValueError:
@@ -289,17 +327,42 @@ def generate_daily_entries(
     if history is None:
         history = {}
 
+    reusable: dict[int, dict] = {}
+    for entry in reuse_entries or []:
+        size = _entry_size(entry)
+        if size is not None:
+            reusable.setdefault(size, entry)
+
     out: list[dict] = []
     for index, size in enumerate([max(4, int(v)) for v in daily_sizes]):
         rows = size
         cols = size
         min_arrows = max(1, int(daily_min_arrows))
+
+        kept = reusable.pop(size, None)
+        if kept is not None:
+            out.append(
+                {
+                    "payload": {**kept["payload"], "stageIndex": index, "stageLabel": f"{rows}×{cols}"},
+                    "solution": kept["solution"],
+                }
+            )
+            continue
         cooldown = _REPEAT_COOLDOWN_DAYS.get(size, _DEFAULT_REPEAT_COOLDOWN_DAYS)
-        rounds = _cooldown_rounds(cooldown)
+        # Sizes without tiers keep the exact attempt sequence (and so seeds) they always had.
+        plan = [
+            (window, tier_name, structure_ok)
+            for window in _cooldown_rounds(cooldown)
+            for tier_name, structure_ok in _STRUCTURE_TIERS.get(size, _ANY_STRUCTURE)
+        ]
 
         puzzle = None
-        for attempt, window in enumerate(rounds):
-            def board_filter(board, window=window) -> bool:
+        for attempt, (window, tier_name, structure_ok) in enumerate(plan):
+            def board_filter(board, window=window, structure_ok=structure_ok) -> bool:
+                if structure_ok is not None and not structure_ok(board):
+                    return False
+                if window <= 0:
+                    return True
                 fingerprint = board_fingerprint(
                     board.m, board.n, [arrow.path for arrow in board.arrows], board.squares()
                 )
@@ -308,6 +371,7 @@ def generate_daily_entries(
                     return True
                 return abs((target_day - date.fromisoformat(last_used)).days) >= window
 
+            needs_filter = window > 0 or structure_ok is not None
             try:
                 puzzle = generate_puzzle(
                     puzzle_date=puzzle_date,
@@ -316,12 +380,12 @@ def generate_daily_entries(
                     min_arrows=min_arrows,
                     verify_time_limit=verify_time_limit,
                     seed=seed_for_daily_stage(target_day.isoformat(), size, attempt),
-                    log_prefix=f"[daily-cache {puzzle_date}]",
-                    board_filter=board_filter if window > 0 else None,
+                    log_prefix=f"[daily-cache {puzzle_date} {size}x{size} tier={tier_name!r} cooldown={window}]",
+                    board_filter=board_filter if needs_filter else None,
                 )
                 break
             except RuntimeError:
-                if attempt == len(rounds) - 1:
+                if attempt == len(plan) - 1:
                     raise
 
         _record_history(
@@ -367,6 +431,9 @@ def prewarm_cached_daily_entries(
         for offset in range(window_days)
     ]
 
+    wanted_sizes = [max(4, int(v)) for v in daily_sizes]
+    today = today_et().isoformat()
+
     generated = 0
     by_date: dict[str, list[dict]] = {}
     with _process_lock:
@@ -385,8 +452,12 @@ def prewarm_cached_daily_entries(
             for target in targets:
                 existing_entries = _entries_from_json(raw_days.get(target))
                 if existing_entries:
-                    by_date[target] = existing_entries
-                    continue
+                    existing_sizes = [_entry_size(entry) for entry in existing_entries]
+                    # Today and earlier are never rebuilt, so a size change
+                    # can't swap boards under players mid-challenge.
+                    if existing_sizes == wanted_sizes or target <= today:
+                        by_date[target] = existing_entries
+                        continue
 
                 by_date[target] = generate_daily_entries(
                     target,
@@ -394,6 +465,7 @@ def prewarm_cached_daily_entries(
                     daily_min_arrows=daily_min_arrows,
                     verify_time_limit=verify_time_limit,
                     history=history,
+                    reuse_entries=existing_entries,
                 )
                 generated += 1
 

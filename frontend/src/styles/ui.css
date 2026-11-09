@@ -636,6 +636,26 @@
   animation: fadeIn 220ms ease;
 }
 
+.rules-active-list {
+  margin: 0.2rem 0 0;
+  padding-left: 1.4rem;
+  max-width: 20rem;
+  text-align: left;
+  color: #d6e5f6;
+  font-size: 0.98rem;
+  line-height: 1.4;
+  animation: fadeIn 220ms ease;
+}
+
+.rules-active-list li + li {
+  margin-top: 0.25rem;
+}
+
+.rules-active-list li::marker {
+  color: #9fb4cc;
+  font-weight: 700;
+}
+
 .rules-page-caption {
   margin: 0.5rem 0 0;
   max-width: 22rem;
