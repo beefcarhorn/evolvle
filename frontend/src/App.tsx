@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import AppNav from "./components/AppNav";
-import LegacyRulesModal from "./components/LegacyRulesModal";
 import RulesModal from "./components/RulesModal";
 import SiteBackground from "./components/SiteBackground";
 import type { Toast } from "./lib/appTypes";
@@ -19,9 +18,6 @@ import HomePage from "./pages/HomePage";
 import LoadPage from "./pages/LoadPage";
 
 const today = todayEasternIso();
-
-/** Set to true to show the original single-page rules instead of the paged walkthrough. */
-const USE_LEGACY_RULES = false;
 
 export default function App() {
   const location = useLocation();
@@ -224,7 +220,7 @@ export default function App() {
 
       {toast && <div className={toast.kind === "error" ? "toast toast-error" : "toast toast-success"}>{toast.message}</div>}
 
-      {rulesModalOpen && (USE_LEGACY_RULES ? <LegacyRulesModal onClose={closeRulesModal} /> : <RulesModal onClose={closeRulesModal} />)}
+      {rulesModalOpen && <RulesModal onClose={closeRulesModal} />}
 
       {dailyFlow.winModalOpen && (
         <div className="modal-overlay" onClick={() => dailyFlow.setWinModalOpen(false)}>
