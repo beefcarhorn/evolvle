@@ -31,10 +31,12 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 
 # Group membership from bootstrap only applies to new logins; fall back to sudo.
+# Never rely on `sudo -E`: sudo-rs (newer Ubuntu) ignores it and drops the whole
+# environment. Variables compose needs are passed explicitly in dc() below.
 if docker info >/dev/null 2>&1; then
   DOCKER=(docker)
 else
-  DOCKER=(sudo -E docker)
+  DOCKER=(sudo docker)
 fi
 
 if [ ! -f "$ROOT_DIR/backend/.env" ]; then
@@ -57,6 +59,17 @@ else
 fi
 mkdir -p "$DAILY_CACHE_DIR"
 echo "[deploy] daily cache dir: $DAILY_CACHE_DIR"
+
+# docker compose with the interpolation variables passed explicitly, so they
+# survive the sudo fallback. Without them compose silently falls back to the
+# local-dev image names in docker-compose.yml (evolvle-api:local).
+dc() {
+  "${DOCKER[@]:0:${#DOCKER[@]}-1}" env \
+    API_IMAGE="$API_IMAGE" \
+    WEB_IMAGE="$WEB_IMAGE" \
+    DAILY_CACHE_DIR="$DAILY_CACHE_DIR" \
+    docker compose "$@"
+}
 
 wait_for() {
   local url="$1"; shift
@@ -92,7 +105,7 @@ if systemctl is-active --quiet evolvle-backend 2>/dev/null; then
   LEGACY_ACTIVE=1
 fi
 PREV_API_IMAGE=""
-PREV_CID="$("${DOCKER[@]}" compose ps -q api 2>/dev/null || true)"
+PREV_CID="$(dc ps -q api 2>/dev/null || true)"
 if [ -n "$PREV_CID" ]; then
   PREV_API_IMAGE="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$PREV_CID" 2>/dev/null || true)"
 fi
@@ -101,14 +114,15 @@ rollback() {
   local code=$?
   [ "$DEPLOY_OK" -eq 1 ] && return
   echo "[deploy] FAILED (exit $code), rolling back the API" >&2
-  "${DOCKER[@]}" compose ps -a >&2 || true
-  "${DOCKER[@]}" compose logs --tail 80 api >&2 || true
+  dc ps -a >&2 || true
+  dc logs --tail 80 api >&2 || true
   if [ -n "$PREV_API_IMAGE" ] && [ "$PREV_API_IMAGE" != "$API_IMAGE" ]; then
     echo "[deploy] restoring previous API image $PREV_API_IMAGE" >&2
-    API_IMAGE="$PREV_API_IMAGE" "${DOCKER[@]}" compose up -d --no-build api >&2 || true
+    API_IMAGE="$PREV_API_IMAGE"
+    dc up -d --no-build api >&2 || true
   elif [ "$LEGACY_ACTIVE" -eq 1 ]; then
     echo "[deploy] restarting legacy systemd service evolvle-backend" >&2
-    "${DOCKER[@]}" compose rm -sf api >&2 || true
+    dc rm -sf api >&2 || true
     sudo systemctl start evolvle-backend >&2 || true
   fi
   if wait_for http://127.0.0.1:8000/api/health; then
@@ -124,6 +138,15 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Preflight, before touching the running API: compose must resolve to exactly
+# the image this deploy pulled. This is the check that would have caught the
+# sudo -E problem without taking the site down.
+RESOLVED_API_IMAGE="$(dc config --images 2>/dev/null | grep -F 'evolvle-api' | head -n 1 || true)"
+if [ "$RESOLVED_API_IMAGE" != "$API_IMAGE" ]; then
+  echo "[deploy] compose resolves the API image to '$RESOLVED_API_IMAGE', expected '$API_IMAGE'; aborting before any change" >&2
+  exit 1
+fi
+
 # Free port 8000 for the container. The legacy service is only stopped here;
 # it is disabled further down, once the container has passed its health checks.
 if [ "$LEGACY_ACTIVE" -eq 1 ]; then
@@ -134,7 +157,7 @@ fi
 # --- Backend -----------------------------------------------------------------
 
 echo "[deploy] starting API container"
-"${DOCKER[@]}" compose up -d --no-build --remove-orphans api
+dc up -d --no-build --remove-orphans api
 
 if ! wait_for http://127.0.0.1:8000/api/health; then
   echo "[deploy] backend health check failed" >&2
