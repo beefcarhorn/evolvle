@@ -96,14 +96,41 @@ Frontend runs at `http://localhost:5173`.
 - If a requested day is missing, API returns a friendly `503` message and triggers background generation for that day + next 2 days.
 - `backend/prewarm_daily.py` prewarms/refreshes the same JSON cache for cron usage.
 
-## EC2 deploy on push to `main`
+## Run with Docker (anywhere)
 
-This repo now includes a GitHub Actions workflow for EC2 deploys:
+```bash
+docker compose up --build
+```
 
-- Workflow: `.github/workflows/deploy-ec2.yml`
-- Deploy script (runs on EC2): `deploy/ec2/deploy.sh`
-- One-time server bootstrap script: `deploy/ec2/bootstrap-ec2.sh`
-- Templates: `deploy/ec2/evolvle-backend.service`, `deploy/ec2/evolvle-nginx.conf`
+- App: `http://localhost:8080` (nginx serves the frontend and proxies `/api/` to the API container)
+- API directly: `http://127.0.0.1:8000/api/health`
+- `backend/.env` is loaded if present (optional locally).
+- The daily cache is bind-mounted from `backend/instance/daily_cache/`, so it survives container rebuilds.
+- Fill the cache by hand: `docker compose exec api python prewarm_daily.py --days 3`
+- Run the tests in the image: `docker compose run --rm api python -m unittest discover -s tests -v`
+
+Images:
+
+- `backend/Dockerfile` -> `ghcr.io/beefcarhorn/evolvle-api` (Flask + gunicorn + OR-Tools)
+- `frontend/Dockerfile` -> `ghcr.io/beefcarhorn/evolvle-web` (Vite build served by nginx)
+
+Both are built for `linux/amd64` and `linux/arm64`.
+
+## CI/CD: build images, deploy to EC2 on push to `main`
+
+Workflow: `.github/workflows/deploy-ec2.yml`
+
+- Pull requests to `main`: build both images (no push) to catch broken builds early.
+- Push to `main`: build and push both images to GHCR tagged with the commit SHA and `latest`, then SSH to EC2 and run `deploy/ec2/deploy.sh` with those exact tags.
+
+`deploy/ec2/deploy.sh` on EC2:
+
+1. Pulls the API and web images for that commit.
+2. Starts the API container on `127.0.0.1:8000` (`docker compose up -d api`).
+3. Copies the built frontend out of the web image into `/var/www/evolvle`.
+4. Reloads host nginx (which keeps doing TLS via certbot) and health-checks `https://evolvle.com/api/health`.
+
+The first Docker deploy installs Docker (via `deploy/ec2/bootstrap-ec2.sh`) and disables the old `evolvle-backend` systemd service.
 
 ### 1) Configure GitHub secrets
 
@@ -115,64 +142,35 @@ Set these in GitHub repo settings → Secrets and variables → Actions:
 - `EC2_PORT` (optional, defaults to `22`)
 - `EC2_APP_DIR` (optional, defaults to `$HOME/evolvle`)
 
+GHCR uses the workflow's built-in `GITHUB_TOKEN`; no extra secret is needed.
+
 ### 1b) Configure git access on EC2
 
-The deploy workflow SSHes into EC2 and runs `git fetch origin main`, so EC2 must be able to read your GitHub repo.
+The deploy job still runs `git fetch origin main` on EC2 (for `docker-compose.yml` and the deploy scripts), so EC2 must be able to read the repo.
 
 - For a private repo, add an SSH deploy key on EC2 and attach the public key as a GitHub deploy key.
 - For a public repo, unauthenticated clone/fetch is sufficient.
-- Confirm on EC2 that this works from your app dir:
-
-```bash
-cd /path/to/evolvle
-git fetch origin main
-```
 
 ### 2) One-time setup on EC2
-
-After cloning repo on EC2, run:
 
 ```bash
 cd /path/to/evolvle
 APP_DIR=/path/to/evolvle SERVER_NAME=your-domain.com ./deploy/ec2/bootstrap-ec2.sh
+cp backend/.env.example backend/.env   # then edit with production values
 ```
 
-If no domain yet, leave `SERVER_NAME` unset and it will use `_`.
-Optional: set `SERVICE_USER` if the backend service should run as a user other than the current SSH user.
+At minimum set `EVOLMINO_SECRET_KEY` and `CORS_ORIGIN`. If `DAILY_CACHE_PATH` is set, it must be a host path ending in `daily_cache.json`; the deploy script mounts its directory into the container.
 
-Then create production backend env values before first deploy:
+Nightly prewarm (crontab on EC2), which runs inside the API container:
 
-```bash
-cd /path/to/evolvle/backend
-cp .env.example .env
-# edit .env with production values
-```
-
-At minimum set:
-
-- `EVOLMINO_SECRET_KEY` to a strong random string
-- `CORS_ORIGIN` to your production frontend origin
-- `DAILY_CACHE_PATH` to a persistent path (for example on your EC2 EBS volume)
-
-Example:
-
-```bash
-DAILY_CACHE_PATH=/path/to/evolvle/backend/instance/daily_cache/daily_cache.json
-```
-
-Optional: run one manual deploy on EC2 to validate service permissions:
-
-```bash
-cd /path/to/evolvle
-./deploy/ec2/deploy.sh
+```cron
+3 0 * * * /path/to/evolvle/deploy/ec2/prewarm-docker.sh >> /path/to/prewarm.log 2>&1
 ```
 
 ### 3) Auto deploy
 
-Every push/merge into `main` triggers `.github/workflows/deploy-ec2.yml`, which SSHes to EC2 and runs `deploy/ec2/deploy.sh`.
-
-Deployment now fails fast if:
+Deployment fails fast if:
 
 - `backend/.env` is missing
-- backend health check fails at `http://127.0.0.1:8000/api/health`
-- nginx proxy health check fails at `http://127.0.0.1/api/health`
+- the API container health check fails at `http://127.0.0.1:8000/api/health`
+- the nginx proxy health check fails at `https://evolvle.com/api/health`

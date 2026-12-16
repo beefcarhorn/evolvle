@@ -1,0 +1,30 @@
+# Run the whole app anywhere Docker runs:
+#   docker compose up --build        -> http://localhost:8080
+#
+# On EC2 only the "api" service runs (from prebuilt GHCR images); host nginx
+# serves the frontend and terminates TLS. See deploy/ec2/deploy.sh.
+services:
+  api:
+    image: ${API_IMAGE:-evolvle-api:local}
+    build: ./backend
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      # Always the path inside the container; the host side is the volume below.
+      DAILY_CACHE_PATH: /app/instance/daily_cache/daily_cache.json
+      EVOLMINO_SOLVER_WORKERS: ${EVOLMINO_SOLVER_WORKERS:-2}
+    volumes:
+      - ${DAILY_CACHE_DIR:-./backend/instance/daily_cache}:/app/instance/daily_cache
+    ports:
+      - "${API_BIND:-127.0.0.1:8000}:8000"
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:-evolvle-web:local}
+    build: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
