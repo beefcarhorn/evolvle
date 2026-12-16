@@ -170,8 +170,14 @@ TMP_DIST="$(mktemp -d)"
 CID="$("${DOCKER[@]}" create "$WEB_IMAGE")"
 "${DOCKER[@]}" cp "$CID:/usr/share/nginx/html/." "$TMP_DIST/"
 "${DOCKER[@]}" rm "$CID" >/dev/null
+# mktemp -d creates the folder as 0700, and `rsync -a src/ dest/` copies the
+# source folder's mode onto dest -- which made the web root unreadable to nginx
+# (www-data) and turned every static request into a 500. Make it world-readable
+# before syncing, and normalize the whole tree afterwards to be sure.
+chmod 755 "$TMP_DIST"
 sudo mkdir -p "$WEB_ROOT"
 sudo rsync -a --delete "$TMP_DIST/" "$WEB_ROOT/"
+sudo chmod -R u=rwX,go=rX "$WEB_ROOT"
 rm -rf "$TMP_DIST"
 
 # --- nginx + end-to-end health check -----------------------------------------
@@ -184,6 +190,17 @@ if ! wait_for https://evolvle.com/api/health --resolve evolvle.com:443:127.0.0.1
   sudo tail -n 20 /var/log/nginx/error.log >&2 || true
   exit 1
 fi
+
+# The frontend too: the home page and a client-side route (served via the
+# try_files fallback) must both come back as 200 HTML.
+for path in / /daily; do
+  if ! curl -fs --max-time 5 --resolve evolvle.com:443:127.0.0.1 "https://evolvle.com$path" | grep -qi '<div id="root"'; then
+    echo "[deploy] frontend check failed for $path" >&2
+    ls -ld "$WEB_ROOT" >&2 || true
+    sudo tail -n 20 /var/log/nginx/error.log >&2 || true
+    exit 1
+  fi
+done
 
 DEPLOY_OK=1
 
