@@ -81,21 +81,63 @@ if [ -n "${GHCR_TOKEN:-}" ]; then
   "${DOCKER[@]}" logout ghcr.io >/dev/null || true
 fi
 
-# --- Migrate off the old systemd service (one-time) --------------------------
+# --- Rollback safety net -----------------------------------------------------
+# If anything below fails, put back whatever was serving the API before this
+# deploy: the previous API container image, or the legacy systemd service.
+# The site should never be left with nothing on :8000.
 
-if systemctl list-unit-files evolvle-backend.service >/dev/null 2>&1 \
-   && systemctl is-enabled --quiet evolvle-backend 2>/dev/null; then
-  echo "[deploy] stopping and disabling legacy systemd service evolvle-backend"
-  sudo systemctl disable --now evolvle-backend
+DEPLOY_OK=0
+LEGACY_ACTIVE=0
+if systemctl is-active --quiet evolvle-backend 2>/dev/null; then
+  LEGACY_ACTIVE=1
+fi
+PREV_API_IMAGE=""
+PREV_CID="$("${DOCKER[@]}" compose ps -q api 2>/dev/null || true)"
+if [ -n "$PREV_CID" ]; then
+  PREV_API_IMAGE="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$PREV_CID" 2>/dev/null || true)"
+fi
+
+rollback() {
+  local code=$?
+  [ "$DEPLOY_OK" -eq 1 ] && return
+  echo "[deploy] FAILED (exit $code), rolling back the API" >&2
+  "${DOCKER[@]}" compose ps -a >&2 || true
+  "${DOCKER[@]}" compose logs --tail 80 api >&2 || true
+  if [ -n "$PREV_API_IMAGE" ] && [ "$PREV_API_IMAGE" != "$API_IMAGE" ]; then
+    echo "[deploy] restoring previous API image $PREV_API_IMAGE" >&2
+    API_IMAGE="$PREV_API_IMAGE" "${DOCKER[@]}" compose up -d --no-build api >&2 || true
+  elif [ "$LEGACY_ACTIVE" -eq 1 ]; then
+    echo "[deploy] restarting legacy systemd service evolvle-backend" >&2
+    "${DOCKER[@]}" compose rm -sf api >&2 || true
+    sudo systemctl start evolvle-backend >&2 || true
+  fi
+  if wait_for http://127.0.0.1:8000/api/health; then
+    echo "[deploy] rollback OK: the previous API is serving again" >&2
+  else
+    echo "[deploy] rollback FAILED: nothing is answering on :8000" >&2
+  fi
+}
+trap rollback EXIT
+# A cancelled job or dropped SSH session sends HUP/TERM. Turn those into a
+# normal exit so the EXIT trap (rollback) runs instead of dying silently.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Free port 8000 for the container. The legacy service is only stopped here;
+# it is disabled further down, once the container has passed its health checks.
+if [ "$LEGACY_ACTIVE" -eq 1 ]; then
+  echo "[deploy] stopping legacy systemd service evolvle-backend"
+  sudo systemctl stop evolvle-backend
 fi
 
 # --- Backend -----------------------------------------------------------------
 
+echo "[deploy] starting API container"
 "${DOCKER[@]}" compose up -d --no-build --remove-orphans api
 
 if ! wait_for http://127.0.0.1:8000/api/health; then
   echo "[deploy] backend health check failed" >&2
-  "${DOCKER[@]}" compose logs --tail 50 api >&2 || true
   exit 1
 fi
 
@@ -118,6 +160,14 @@ if ! wait_for https://evolvle.com/api/health --resolve evolvle.com:443:127.0.0.1
   echo "[deploy] nginx proxy health check failed" >&2
   sudo tail -n 20 /var/log/nginx/error.log >&2 || true
   exit 1
+fi
+
+DEPLOY_OK=1
+
+# The container is healthy end to end, so retire the legacy service for good.
+if systemctl is-enabled --quiet evolvle-backend 2>/dev/null; then
+  echo "[deploy] disabling legacy systemd service evolvle-backend"
+  sudo systemctl disable evolvle-backend || true
 fi
 
 # Keep the disk from filling with old image layers.
