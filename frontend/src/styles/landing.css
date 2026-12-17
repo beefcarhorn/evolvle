@@ -174,12 +174,6 @@
   font-size: 0.92rem;
 }
 
-.wordle-footer {
-  margin-top: 0.68rem;
-  color: #8599b5;
-  font-size: 0.85rem;
-}
-
 @keyframes wordleFadeUp {
   from {
     opacity: 0;

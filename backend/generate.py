@@ -1,24 +1,12 @@
 """
-Generate Evolomino puzzles at the sizes benchmarked in Nikolaev & Myasnikov
-(arXiv:2603.09483): 5x5 up to 18x18.
+Generate Evolmino puzzles: build a board, carve clues down to a unique puzzle,
+and write it in pzprv3 format (openable on puzz.link) plus a solution grid.
 
 Usage:
     python3 generate.py --size 8 --out puzzle_8x8.pzpr.txt
     python3 generate.py --size 14 --skip-carve --out puzzle_14x14.pzpr.txt
 
-Diversity knobs (see --help for the full list):
-    --max-extra-blocks   how far above --min-blocks an individual arrow may be
-                          pushed (each arrow samples its own target independently)
-    --no-block-count-noise / --no-param-noise
-                          turn the above (and the per-arrow p_stop_arrow / p_turn /
-                          p_stop_blocks jitter) back off, for the old deterministic-ish behavior
-    --first-block-single-chance
-                          how often an arrow's first block is forced to a single
-                          square, vs. drawn from larger starting sizes up to
-                          --max-block-size
-    --carve-passes        run carving N times with fresh random removal orders and
-                          keep a random one, so the same board doesn't always carve
-                          down to the same clue pattern
+Run with --help for all options.
 """
 
 from __future__ import annotations
@@ -33,8 +21,7 @@ from solver import EvolominoCP, SolveStatus, UniquenessChecker
 
 
 def format_grid(rows) -> str:
-    """Space-separated tokens per row, trailing space, one row per line --
-    matches the layout puzz.link's pzprv3 files use."""
+    """Space-separated tokens per row with a trailing space, as in puzz.link's pzprv3 files."""
     return "\n".join(" ".join(str(v) for v in row) + " " for row in rows)
 
 
@@ -114,16 +101,11 @@ def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
                      max_checks: int | None = None, verbose: bool = False,
                      checker: UniquenessChecker | None = None): 
     """
-    Greedy clue removal preserving solution uniqueness (mirrors CarveToUnique
-    in the paper). Starts from every cell being a clue (square or shaded) and
-    removes clues in random order, keeping a removal only if the solver PROVES
-    no alternate solution exists. Consecutive candidates are tested in small
-    adaptive groups (see try_remove); the result is identical to testing them
-    one at a time.
+    Greedy clue removal that preserves uniqueness (CarveToUnique in the paper).
 
-    Fail-closed: if the solver can't prove uniqueness within the time limit
-    (SolveStatus.UNKNOWN), the removal is reverted rather than accepted --
-    an unproven puzzle would silently ship as "unique" otherwise.
+    Starts with every legal cell clued and removes clues in random order,
+    keeping a removal only if the solver proves there is no alternate solution.
+    If a check times out, the clue is kept.
     """
     solution = [1 if i in board.squares() else 0 for i in range(board.size)]
     if checker is None:
@@ -137,16 +119,6 @@ def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
         if not (i in path_cells and solution[i] == 0)
     }
 
-    # BUG FIX: this used to be `cells = list(range(board.size))`, which walks
-    # every cell on the board -- including the non-square path cells excluded
-    # from `clued` above. When one of those excluded cells came up for its
-    # "turn", `clued.discard(cell)` was a silent no-op (it was never in
-    # `clued`), but the code still ran a uniqueness check on the unrelated,
-    # unchanged `given` set. If THAT check happened to time out (UNKNOWN),
-    # the fail-closed revert (`clued.add(cell)`) would wrongly INSERT the
-    # excluded path cell into `clued` for the first time -- later rendered as
-    # a shaded clue sitting on an arrow path. Only ever loop over cells that
-    # are actually eligible to be removed.
     cells = list(clued)
     board.rng.shuffle(cells)
     if max_checks is not None:
@@ -157,10 +129,9 @@ def carve_to_unique(board: Board, time_limit_per_check: float = 10.0,
 
     def try_remove(group: list[int], known_not_unique: bool = False) -> bool:
         nonlocal kept, unresolved
-        # Removing a whole group at once is accepted only if uniqueness is proven
-        # for all of it; by monotonicity that matches removing them one by one.
-        # On failure, split and recurse in order so each decision is the same
-        # one the one-at-a-time loop would make.
+        # Removing more clues can only add solutions, so if the whole group can
+        # go, each clue in it could have gone one at a time. On failure, split
+        # and recurse in order to get the same decisions as a one-by-one loop.
         status = SolveStatus.FEASIBLE
         if not known_not_unique:
             clued.difference_update(group)
@@ -208,13 +179,7 @@ def make_checker(board: Board) -> UniquenessChecker:
 
 
 def assert_no_shaded_path_cells(board: Board, given_shaded: set[int]) -> None:
-    """
-    Safety net: no cell that lies on any arrow's path may ever be a shaded
-    clue. Called after every clue-computation path (carve or --skip-carve),
-    so if this invariant is ever violated -- by a future bug in carving,
-    generation, or a new code path that forgets the rule -- we fail loudly
-    at generation time instead of silently writing out a broken puzzle.
-    """
+    """Arrow path cells must never be given as shaded clues."""
     path_cells = {cell for arrow in board.arrows for cell in arrow.path}
     violating = given_shaded & path_cells
     if violating:
@@ -229,16 +194,8 @@ def carve_to_unique_diverse(board: Board, time_limit_per_check: float = 10.0,
                              max_checks: int | None = None, passes: int = 1,
                              verbose: bool = False):
     """
-    Runs carve_to_unique `passes` times -- each pass reshuffles the removal
-    order internally, so different passes tend to keep different clue sets --
-    and then picks ONE of those results at random.
-
-    Without this, carving always converges toward a similarly-shaped
-    greedy-minimal clue set for a given board, which made puzzles feel
-    repetitive even when the underlying board differed. Picking randomly
-    among several independently-carved clue sets adds noise to which cells
-    end up given vs. blank, while every candidate is still individually
-    proven unique (carve_to_unique itself is fail-closed).
+    Carve `passes` times with different random removal orders and return one
+    result at random, so a board doesn't always end up with the same clues.
     """
     passes = max(1, passes)
     # Shared across passes so later passes reuse earlier proofs/counterexamples.
@@ -282,17 +239,13 @@ def generate_board_with_baseline_uniqueness_retries(
     verbose: bool = False, board_filter=None, **kwargs
 ) -> tuple[Board, int]:
     """
-    Generates boards with incrementing seeds until BOTH conditions hold:
-      1) generation yields at least `min_arrows`
-      2) the maximal legal clue set is already uniquely solvable
+    Try successive seeds until a board has at least `min_arrows` arrows and is
+    already unique with every legal clue given. Boards that fail the second
+    check have ambiguities on arrow paths, where clues aren't allowed, so no
+    amount of carving could fix them.
 
-    This catches structural ambiguities (e.g., extra unconstrained block slots
-    along arrow paths) that carving can never remove, because those path cells
-    are not legally clueable in the first place.
-
-    board_filter: optional callable(board) -> bool. Boards it rejects are
-    skipped (counted as a used attempt) before the baseline uniqueness solve,
-    e.g. to avoid re-serving a recently used daily board.
+    board_filter(board) -> bool can reject boards before the uniqueness check,
+    e.g. ones used recently as a daily puzzle.
     """
     base_seed = seed if seed is not None else random.SystemRandom().randrange(2**31)
     last_status = None
@@ -339,11 +292,8 @@ def generate_board_with_baseline_uniqueness_retries(
 def verify_unique(board: Board, given_squares: set[int], given_shaded: set[int],
                    time_limit: float = 60.0) -> SolveStatus:
     """
-    Independent final check, run once after carving, on top of carve_to_unique's
-    own fail-closed behavior. Re-proves that the given clue set has exactly the
-    generated solution and no other. Returns the SolveStatus of the
-    has_alternate_solution check -- callers should only trust the puzzle as
-    unique if this is SolveStatus.INFEASIBLE.
+    Check from scratch that these clues have no solution other than the
+    generated one. Only SolveStatus.INFEASIBLE means the puzzle is unique.
     """
     arrow_paths = [a.path for a in board.arrows]
     cp = EvolominoCP(board.m, board.n, arrow_paths)
@@ -544,7 +494,7 @@ def main():
                           "if omitted, auto-tuned from board dimensions")
     ap.add_argument("--max-gen-retries", type=int, default=30)
 
-    # -- shape / block-count diversity knobs --
+    # Shape and block-count options
     ap.add_argument("--min-blocks", type=int, default=None,
                      help="minimum number of blocks (polyominoes) an arrow must gather; "
                           "if omitted, auto-tuned from board dimensions")
@@ -703,9 +653,8 @@ def main():
           f"blocks/arrow={block_counts} ({gen_time:.2f}s){seed_note}", file=sys.stderr)
 
     if args.skip_carve:
+        # Every legal clue given, i.e. the solution is shown. Only for a quick look.
         given_squares, given_shaded = maximal_clues(board)
-        # (all cells given -- i.e. full solution shown; use only for a quick look,
-        # except path cells that are empty, which are kept blank by rule.)
     else:
         t1 = time.time()
         given_squares, given_shaded, unresolved = carve_to_unique_diverse(
@@ -719,10 +668,7 @@ def main():
               f"{args.carve_passes} carve pass(es))",
               file=sys.stderr)
 
-        # Independent final proof: re-check the whole clue set from scratch. This
-        # is the guarantee the "carve to unique if possible" request needs --
-        # carve_to_unique already fails closed per-removal, but this is a cheap
-        # extra confirmation before anything gets written out.
+        # Final check of the whole clue set before anything is written out.
         status = verify_unique(board, given_squares, given_shaded,
                                 time_limit=args.verify_time_limit)
         if status == SolveStatus.INFEASIBLE:
@@ -734,13 +680,13 @@ def main():
                   file=sys.stderr)
             if not args.allow_unproven:
                 sys.exit(1)
-        else:  # UNKNOWN
-            msg = (f"Could not PROVE uniqueness within {args.verify_time_limit}s "
+        else:
+            msg = (f"Could not prove uniqueness within {args.verify_time_limit}s "
                    f"(status: unknown). ")
             if args.allow_unproven:
                 print(msg + "Writing puzzle anyway (--allow-unproven set).", file=sys.stderr)
             else:
-                print(msg + "Refusing to write an unproven puzzle -- rerun with a higher "
+                print(msg + "Refusing to write an unproven puzzle . Rerun with a higher "
                       "--verify-time-limit, or pass --allow-unproven to accept the risk.",
                       file=sys.stderr)
                 sys.exit(1)

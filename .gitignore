@@ -4,7 +4,9 @@ __pycache__/
 .env
 frontend/dist/
 frontend/node_modules/
+*.tsbuildinfo
 random_test_files/
+SUMMARY.MD
 
 # runtime data
 backend/instance/

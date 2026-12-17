@@ -1,7 +1,7 @@
 """
-CP-SAT encoding of the Evolomino ILP model from Nikolaev & Myasnikov
-(arXiv:2603.09483), constraints (1)-(21). Used both to solve a puzzle and,
-via a no-good constraint on x, to check solution uniqueness during carving.
+CP-SAT encoding of the Evolmino ILP model from Nikolaev & Myasnikov
+(arXiv:2603.09483), constraints (1)-(21). Used to check whether a clue set has
+a solution other than the known one.
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ class EvolominoCP:
         self.num_arrows = len(arrow_paths)
         self._build_static_structures()
 
-    # ------------------------------------------------------------------
     def _neighbors(self, i):
         r, c = divmod(i, self.n)
         for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -117,7 +116,6 @@ class EvolominoCP:
                 out.append((p, q))
         return out
 
-    # ------------------------------------------------------------------
     def build_model(self, given: dict[int, int] | None = None, compact: bool = False):
         """
         Build the CP-SAT model. `given` maps cell index -> 0/1 for clued cells
@@ -236,7 +234,7 @@ class EvolominoCP:
                 model.Add(N[(a, k)] >= N[(a, k - 1)] + 1 - M * (1 - b[(a, k)]))
                 model.Add(N[(a, k)] <= N[(a, k - 1)] + 1 + M * (1 - b[(a, k)]))
 
-        # -- connectivity (flow-based, constraints 12-18) --
+        # Connectivity: flow-based, constraints (12)-(18)
         f = {}
         F = {}
         for a, path in enumerate(self.arrow_paths):
@@ -277,7 +275,7 @@ class EvolominoCP:
                     outflow = sum(f[(a, k, i, j)] for j in others if (i, j) in edges)
                     model.Add(inflow - outflow == y[(a, k, i)] - F[(a, k, i)])
 
-        # -- evolution (translation) constraints 19-21 --
+        # Evolution: translation constraints (19)-(21)
         if compact:
             self._add_compact_translation_constraints(model, y, b)
             return model, x
@@ -324,7 +322,7 @@ class EvolominoCP:
         Any solution of (19)-(21) extends to this by setting z to exactly the
         row-shifted block; conversely any solution here has z covering that
         row-shifted block, so the combined shift satisfies (19)-(21).
-        Translation only -- no rotation or reflection is representable.
+        Only translations are representable, never rotations or reflections.
         """
         m, n = self.m, self.n
         for a in range(self.num_arrows):
@@ -355,24 +353,6 @@ class EvolominoCP:
                         else:
                             model.AddBoolOr([z[g].Not(), tcq.Not()])
 
-    # ------------------------------------------------------------------
-    def solve(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
-        try:
-            return self._solve_impl(given, time_limit)
-        finally:
-            release_memory()
-
-    def _solve_impl(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
-        """Returns (SolveStatus, x_values_or_None)."""
-        model, x = self.build_model(given)
-        solver = _new_solver(time_limit)
-        status = solver.Solve(model)
-        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            return SolveStatus.FEASIBLE, [solver.Value(xi) for xi in x]
-        if status == cp_model.INFEASIBLE:
-            return SolveStatus.INFEASIBLE, None
-        return SolveStatus.UNKNOWN, None
-
     def has_alternate_solution(self, given: dict[int, int], reference: list[int],
                                 time_limit: float = 15.0) -> SolveStatus:
         try:
@@ -383,12 +363,9 @@ class EvolominoCP:
     def _has_alternate_solution_impl(self, given: dict[int, int], reference: list[int],
                                 time_limit: float = 15.0) -> SolveStatus:
         """
-        Checks for a feasible x != reference consistent with `given`.
-        Returns SolveStatus.FEASIBLE if an alternate exists (puzzle is NOT
-        unique), SolveStatus.INFEASIBLE if proven no alternate exists (puzzle
-        IS unique), or SolveStatus.UNKNOWN if the solver hit its time limit
-        without proving either way -- callers must NOT treat UNKNOWN as a
-        proof of uniqueness.
+        Look for a solution other than `reference` that fits `given`.
+        FEASIBLE: one exists (not unique). INFEASIBLE: proven unique.
+        UNKNOWN: timed out, which is not a proof of uniqueness.
         """
         model, x = self.build_model(given)
         diff_terms = []
@@ -413,17 +390,15 @@ class EvolominoCP:
 
 class UniquenessChecker:
     """
-    Repeated "is there a solution other than `reference` under these clues?"
-    queries against one board. The rules model is built once; each query
-    clones it and pins the clued x variables, so the solved model is the
-    same as building from scratch with those clues.
+    Answers "is there a solution other than `reference` with these clues?"
+    for many clue sets on one board. The model is built once and each query
+    clones it with the clued cells fixed.
 
-    Two exact shortcuts skip the solver entirely:
-      - A previously found alternate solution that agrees with every clue in
-        the query is itself a second solution -> FEASIBLE.
-      - If a clue set U was proven unique and the query's clues contain U
-        (all with reference values), adding clues can't add solutions
-        -> INFEASIBLE.
+    Two shortcuts skip the solver:
+      - An alternate solution found earlier that fits every clue is still an
+        alternate solution (FEASIBLE).
+      - If clue set U was proven unique and the query contains U with the
+        reference values, extra clues can't add solutions (INFEASIBLE).
     """
 
     def __init__(self, cp: EvolominoCP, reference: list[int], num_workers: int | None = None):
@@ -442,7 +417,6 @@ class UniquenessChecker:
         self._witnesses: list[list[int]] = []
         self._unique_clue_sets: list[frozenset[int]] = []
         self.solver_calls = 0
-        self.cache_hits = 0
 
     def check(self, given: dict[int, int], time_limit: float = 15.0) -> SolveStatus:
         calls_before = self.solver_calls
@@ -457,11 +431,9 @@ class UniquenessChecker:
         if matches_reference:
             for clues in self._unique_clue_sets:
                 if clues.issubset(given):
-                    self.cache_hits += 1
                     return SolveStatus.INFEASIBLE
         for w in self._witnesses:
             if all(w[i] == v for i, v in given.items()):
-                self.cache_hits += 1
                 return SolveStatus.FEASIBLE
 
         model = self._model.clone()

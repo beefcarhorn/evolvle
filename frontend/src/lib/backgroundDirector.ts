@@ -4,10 +4,11 @@ import type { BlockCells, BlockStyleKey } from "./blockRender";
  * Plans and plays the ambient boards behind the landing page. Each episode
  * draws an arrow, places a few gray clue tiles, fills in the rest of the
  * solution in blue from tail to head, holds, then takes it all apart in
- * reverse and erases the arrow from head to tail. Shapes follow the game's rules locally: each covers exactly one arrow
- * tile, no two shapes touch, and every shape is the previous one (translated
- * only, never rotated or reflected) plus one tile. Purely cosmetic; nothing
- * here is checked by the validator or the generator.
+ * reverse and erases the arrow from head to tail. Shapes follow the game's
+ * rules locally: each covers exactly one arrow tile, no two shapes touch, and
+ * every shape is the previous one (translated only, never rotated or
+ * reflected) plus one tile. Purely cosmetic; nothing here is checked by the
+ * validator or the generator.
  */
 
 export type BackgroundArrow = {

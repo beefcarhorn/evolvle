@@ -9,9 +9,8 @@ on:
       - main
   workflow_dispatch:
 
-# PR builds can be cancelled by newer pushes. Deploys must NEVER be cancelled
-# mid-run (that kills the SSH session halfway through deploy.sh); a newer push
-# waits for the running deploy to finish instead.
+# Newer pushes cancel PR builds, but never a running deploy: cancelling would
+# kill deploy.sh halfway through. A newer push to main waits instead.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'deploy-main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -86,8 +85,7 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           port: ${{ secrets.EC2_PORT || 22 }}
           envs: API_IMAGE,WEB_IMAGE,GHCR_USER,GHCR_TOKEN
-          # The action's default is 10m, which a first deploy (Docker install +
-          # image pulls) can exceed; hitting it kills deploy.sh mid-run.
+          # The default is 10m; a first deploy (Docker install + pulls) can take longer.
           command_timeout: 25m
           script_stop: true
           script: |

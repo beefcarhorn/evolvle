@@ -15,7 +15,7 @@ import {
 import { copyTextToClipboard } from "../lib/clipboard";
 import { checkSubmission } from "../lib/boardValidation";
 import { formatDurationAdaptive } from "../lib/time";
-import type { DailyChallengePayload, PuzzlePayload, ValidationIssue } from "../lib/types";
+import type { DailyChallengePayload, ValidationIssue } from "../lib/types";
 import { DAILY_HISTORY_KEY, dailyProgressKey, readJson, writeJson } from "../lib/storage";
 
 type Params = {
