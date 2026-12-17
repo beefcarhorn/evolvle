@@ -1,6 +1,6 @@
 """
-Core board representation + randomized puzzle-instance generation for Evolomino,
-following the generation algorithm (Algorithm 1) in:
+Board representation and random board generation for Evolmino, following
+Algorithm 1 in:
 
 Nikolaev & Myasnikov, "An Integer Linear Programming Model for the Evolomino
 Puzzle" (arXiv:2603.09483, May 2026).
@@ -46,7 +46,7 @@ class Board:
         self.on_path: list[int | None] = [None] * self.size
         self.arrows: list[Arrow] = []
 
-    # -- geometry helpers -------------------------------------------------
+    # Geometry helpers
     def rc(self, i: int) -> tuple[int, int]:
         return divmod(i, self.n)
 
@@ -67,7 +67,7 @@ class Board:
         """Free = not already claimed by any arrow path or block."""
         return self.owner[i] is None and self.on_path[i] is None
 
-    # -- reachable region C_a ---------------------------------------------
+    # Reachable region C_a
     def reachable_region(self, path_cells: set[int], exclude: set[int] = frozenset()) -> set[int]:
         """
         BFS from the arrow's path cells across free cells (cells not on any
@@ -90,14 +90,11 @@ class Board:
                     frontier.append(nb)
         return seen
 
-    # -- summary for downstream use ----------------------------------------
     def squares(self) -> set[int]:
         return {i for i, o in enumerate(self.owner) if o is not None and o[0] == "block"}
 
 
-# --------------------------------------------------------------------------
 # Arrow-path generation: biased random walk (prefers going straight)
-# --------------------------------------------------------------------------
 
 def try_grow_arrow_path(board: Board, min_len: int, p_stop: float, p_turn: float) -> list[int] | None:
     rng = board.rng
@@ -147,9 +144,7 @@ def try_grow_arrow_path(board: Board, min_len: int, p_stop: float, p_turn: float
     return path
 
 
-# --------------------------------------------------------------------------
 # Block placement (backtracking), following PlaceBlocks in Algorithm 1
-# --------------------------------------------------------------------------
 
 TRANSLATIONS_CACHE: dict[tuple[int, int], list[tuple[int, int]]] = {}
 
@@ -169,19 +164,9 @@ def all_translations(m: int, n: int):
 def sample_first_block_size(rng: random.Random, max_block_size: int,
                              p_single: float = 0.15) -> int:
     """
-    Randomized starting-shape size for an arrow's first block.
-
-    Previously this was `1 if rng.random() < 0.35 else rng.randint(1, min(3, max_block_size))`,
-    which (a) capped starting shapes at 3 cells regardless of max_block_size, and
-    (b) forced a single square roughly 55-60% of the time once you account for
-    randint(1,3) also landing on 1. That's why puzzles kept opening with the same
-    "one square -> domino" shape.
-
-    Now: only a small, explicit chance of a single-square start, and otherwise a
-    high-biased draw from 3..max_block_size when possible (or 2..max on tiny caps).
-    `place_blocks` then tries that size
-    first and falls back downward, which keeps generation robust while making
-    larger first shapes more likely when they fit.
+    Size of an arrow's first block: a single cell with probability `p_single`,
+    otherwise biased toward the top of 3..max_block_size. place_blocks falls
+    back to smaller sizes if this one doesn't fit.
     """
     if max_block_size <= 1:
         return 1
@@ -230,7 +215,7 @@ def translate(cells: list[int], p: int, q: int, board: Board) -> list[int] | Non
 
 def _touches_other_block(board: Board, new_block: list[int], extra_occupied: set[int]) -> bool:
     """True if any cell of new_block is grid-adjacent to a cell belonging to a
-    DIFFERENT block -- either already committed on the board (other arrows) or
+    different block, either already committed on the board (other arrows) or
     already placed earlier in this same arrow's chain (extra_occupied)."""
     s = set(new_block)
     for c in new_block:
@@ -250,7 +235,7 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
                   p_single_first_block: float = 0.15):
     """
     Backtracking placement of a sequence of evolving blocks along `path`,
-    mirroring PlaceBlocks/CarveToUnique's sibling in Algorithm 1.
+    following PlaceBlocks in Algorithm 1.
     Returns (blocks, region) on success, or None on failure.
     """
     rng = board.rng
@@ -273,7 +258,7 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
 
             if not blocks:
                 preferred_size = sample_first_block_size(rng, max_block_size, p_single_first_block)
-                # a block may contain exactly one path cell (its anchor) -- exclude
+                # a block may contain exactly one path cell (its anchor), so exclude
                 # all other path cells from the growable region
                 free_region = {c for c in region if c not in used and (c == anchor or c not in path_set)}
 
@@ -315,7 +300,7 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
                 if any(s in used or s not in region for s in shifted):
                     continue
                 # exactly one cell of shifted block must be `anchor` (on path, later index),
-                # and no OTHER path cell may be swept up into this block
+                # and no other path cell may be swept up into this block
                 if anchor not in shifted:
                     continue
                 if any(s in path_set and s != anchor for s in shifted):
@@ -407,17 +392,11 @@ def generate_board(m: int, n: int, target_fill: float, rng: random.Random,
                     block_count_noise: bool = True, max_extra_blocks: int = 2,
                     param_noise: bool = True) -> Board:
     """
-    block_count_noise: when True, each arrow independently requires somewhere
-    between `min_blocks` and `min_blocks + max_extra_blocks` blocks (instead of
-    every arrow settling for exactly `min_blocks`, which previously showed up
-    as "always two polyominoes per arrow" -- that was min_blocks=2 combined
-    with p_stop_blocks usually winning, or the translation/growth backtracking
-    for a 3rd+ block failing and silently falling back to 2).
+    block_count_noise: each arrow picks its own required block count between
+    min_blocks and min_blocks + max_extra_blocks.
 
-    param_noise: when True, each arrow also gets a small random jitter on
-    p_stop_arrow / p_turn / p_stop_blocks so arrow shapes and chain lengths
-    vary arrow-to-arrow instead of every arrow being drawn from identical
-    probabilities.
+    param_noise: each arrow gets small random offsets on p_stop_arrow, p_turn
+    and p_stop_blocks so arrows vary in length and chain size.
     """
     board = Board(m, n, rng)
     target = int(m * n * target_fill)
@@ -454,14 +433,9 @@ def generate_board_with_retries(m: int, n: int, target_fill: float, seed: int | 
                                  min_arrows: int = 1, max_retries: int = 30,
                                  **kwargs) -> tuple[Board, int]:
     """
-    Repeatedly calls generate_board with incrementing seeds (starting from
-    `seed`, or a random one if None) until it produces a board with at least
-    `min_arrows` arrows. Raises RuntimeError if max_retries is exhausted --
-    this should be rare (empirically <2% per attempt at boards >=6x6) but
-    generation is randomized and CAN legitimately come back empty, especially
-    on small/oddly-shaped boards or with an aggressive --fill target.
-
-    Returns (board, seed_used) so the caller can log/reproduce the result.
+    Call generate_board with successive seeds until a board has at least
+    `min_arrows` arrows. Returns (board, seed_used); raises RuntimeError after
+    max_retries attempts.
     """
     base_seed = seed if seed is not None else random.SystemRandom().randrange(2**31)
     last_arrows = -1
