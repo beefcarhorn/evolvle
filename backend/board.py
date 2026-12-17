@@ -1,17 +1,17 @@
 """
 Core board representation + randomized puzzle-instance generation for Evolomino,
 following the generation algorithm (Algorithm 1) in:
- 
+
 Nikolaev & Myasnikov, "An Integer Linear Programming Model for the Evolomino
 Puzzle" (arXiv:2603.09483, May 2026).
- 
+
 Cells are indexed row-major: cell(r, c) = r * n + c.
 """
- 
+
 from __future__ import annotations
 import random
 from dataclasses import dataclass, field
- 
+
 DIRS = {
     "N": (-1, 0),
     "S": (1, 0),
@@ -19,32 +19,24 @@ DIRS = {
     "W": (0, -1),
 }
 DIR_LIST = list(DIRS.values())
- 
- 
+
+
 @dataclass
 class Arrow:
     path: list[int]           # ordered cell indices, start -> end
     blocks: list[list[int]] = field(default_factory=list)  # list of block cell-lists, in order
- 
-    @property
-    def anchors(self) -> list[int]:
-        """The single arrow-path cell belonging to each block, in block order."""
-        return [b[0] for b in getattr(self, "_anchors", [])] if False else self._anchor_list()
- 
-    def _anchor_list(self):
-        return getattr(self, "_anchors", [])
- 
- 
+
+
 class Board:
     """
     Mutable board state used during generation.
- 
+
     self.owner[i]  -> None (free), ('arrow', a_idx) if i is on an arrow path but
                        not yet claimed by a block, or ('block', a_idx, k) if cell i
                        belongs to block k of arrow a_idx.
     self.on_path[i] -> arrow index if i lies on some arrow's path, else None.
     """
- 
+
     def __init__(self, m: int, n: int, rng: random.Random | None = None):
         self.m = m
         self.n = n
@@ -53,28 +45,28 @@ class Board:
         self.owner: list[tuple | None] = [None] * self.size
         self.on_path: list[int | None] = [None] * self.size
         self.arrows: list[Arrow] = []
- 
+
     # -- geometry helpers -------------------------------------------------
     def rc(self, i: int) -> tuple[int, int]:
         return divmod(i, self.n)
- 
+
     def idx(self, r: int, c: int) -> int:
         return r * self.n + c
- 
+
     def in_bounds(self, r: int, c: int) -> bool:
         return 0 <= r < self.m and 0 <= c < self.n
- 
+
     def neighbors(self, i: int):
         r, c = self.rc(i)
         for dr, dc in DIR_LIST:
             nr, nc = r + dr, c + dc
             if self.in_bounds(nr, nc):
                 yield self.idx(nr, nc)
- 
+
     def is_free(self, i: int) -> bool:
         """Free = not already claimed by any arrow path or block."""
         return self.owner[i] is None and self.on_path[i] is None
- 
+
     # -- reachable region C_a ---------------------------------------------
     def reachable_region(self, path_cells: set[int], exclude: set[int] = frozenset()) -> set[int]:
         """
@@ -97,41 +89,33 @@ class Board:
                     seen.add(nb)
                     frontier.append(nb)
         return seen
- 
+
     # -- summary for downstream use ----------------------------------------
     def squares(self) -> set[int]:
         return {i for i, o in enumerate(self.owner) if o is not None and o[0] == "block"}
- 
-    def to_dict(self) -> dict:
-        return {
-            "m": self.m,
-            "n": self.n,
-            "arrows": [a.path for a in self.arrows],
-            "blocks": [a.blocks for a in self.arrows],
-        }
- 
- 
+
+
 # --------------------------------------------------------------------------
 # Arrow-path generation: biased random walk (prefers going straight)
 # --------------------------------------------------------------------------
- 
+
 def try_grow_arrow_path(board: Board, min_len: int, p_stop: float, p_turn: float) -> list[int] | None:
     rng = board.rng
     start = rng.randrange(board.size)
     if not board.is_free(start):
         return None
- 
+
     dirs = list(DIR_LIST)
     rng.shuffle(dirs)
     cur_dir = dirs[0]
     r, c = board.rc(start)
     path = [start]
     visited = {start}
- 
+
     while True:
         if rng.random() < p_stop and len(path) >= min_len:
             break
- 
+
         # decide direction: usually keep going straight, sometimes turn
         candidates = [cur_dir]
         if rng.random() < p_turn:
@@ -139,7 +123,7 @@ def try_grow_arrow_path(board: Board, min_len: int, p_stop: float, p_turn: float
             rng.shuffle(candidates)
         else:
             candidates = [cur_dir] + [d for d in dirs if d != cur_dir]
- 
+
         moved = False
         for d in candidates:
             nr, nc = r + d[0], c + d[1]
@@ -154,22 +138,22 @@ def try_grow_arrow_path(board: Board, min_len: int, p_stop: float, p_turn: float
             visited.add(ni)
             moved = True
             break
- 
+
         if not moved:
             break  # stuck
- 
+
     if len(path) < min_len:
         return None
     return path
- 
- 
+
+
 # --------------------------------------------------------------------------
 # Block placement (backtracking), following PlaceBlocks in Algorithm 1
 # --------------------------------------------------------------------------
- 
+
 TRANSLATIONS_CACHE: dict[tuple[int, int], list[tuple[int, int]]] = {}
- 
- 
+
+
 def all_translations(m: int, n: int):
     key = (m, n)
     if key not in TRANSLATIONS_CACHE:
@@ -205,8 +189,8 @@ def sample_first_block_size(rng: random.Random, max_block_size: int,
         return 1
     lower = 3 if max_block_size >= 3 else 2
     return max(rng.randint(lower, max_block_size), rng.randint(lower, max_block_size))
- 
- 
+
+
 def grow_random_polyomino(board: Board, region: set[int], anchor: int, size: int) -> list[int] | None:
     """Randomly grow a connected polyomino of exactly `size` cells inside
     `region`, starting from `anchor`."""
@@ -231,8 +215,8 @@ def grow_random_polyomino(board: Board, region: set[int], anchor: int, size: int
         if tries > size * 50:
             return None
     return cells
- 
- 
+
+
 def translate(cells: list[int], p: int, q: int, board: Board) -> list[int] | None:
     out = []
     for i in cells:
@@ -242,8 +226,8 @@ def translate(cells: list[int], p: int, q: int, board: Board) -> list[int] | Non
             return None
         out.append(board.idx(nr, nc))
     return out
- 
- 
+
+
 def _touches_other_block(board: Board, new_block: list[int], extra_occupied: set[int]) -> bool:
     """True if any cell of new_block is grid-adjacent to a cell belonging to a
     DIFFERENT block -- either already committed on the board (other arrows) or
@@ -259,8 +243,8 @@ def _touches_other_block(board: Board, new_block: list[int], extra_occupied: set
             if nb in extra_occupied:
                 return True
     return False
- 
- 
+
+
 def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: float,
                   max_block_size: int, max_attempts_per_level: int = 40,
                   p_single_first_block: float = 0.15):
@@ -273,20 +257,20 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
     region = board.reachable_region(set(path))
     path_set = set(path)
     trans = all_translations(board.m, board.n)
- 
+
     def recurse(blocks: list[list[int]], used: set[int], last_path_idx: int):
         if len(blocks) >= min_blocks and rng.random() < p_stop_blocks:
             return blocks
- 
+
         # candidate anchor positions further along the path than the last block
         candidates = list(range(last_path_idx + 1, len(path)))
         rng.shuffle(candidates)
- 
+
         for cand_idx in candidates[:max_attempts_per_level]:
             anchor = path[cand_idx]
             if anchor in used:
                 continue
- 
+
             if not blocks:
                 preferred_size = sample_first_block_size(rng, max_block_size, p_single_first_block)
                 # a block may contain exactly one path cell (its anchor) -- exclude
@@ -317,7 +301,7 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
                 # If larger starts fail downstream, keep trying smaller starts
                 # at the same anchor before giving up on this candidate.
                 continue
- 
+
             prev = blocks[-1]
             if len(prev) + 1 > max_block_size:
                 continue
@@ -370,17 +354,17 @@ def place_blocks(board: Board, path: list[int], min_blocks: int, p_stop_blocks: 
                 break
             if found:
                 continue
- 
+
         if len(blocks) >= min_blocks:
             return blocks
         return None
- 
+
     result = recurse([], set(), -1)
     if result is None or len(result) < min_blocks:
         return None
     return result, region
- 
- 
+
+
 def try_add_arrow(board: Board, min_len: int, min_blocks: int, max_block_size: int,
                    p_stop_arrow: float, p_turn: float, p_stop_blocks: float,
                    p_single_first_block: float = 0.15,
@@ -388,20 +372,19 @@ def try_add_arrow(board: Board, min_len: int, min_blocks: int, max_block_size: i
     path = try_grow_arrow_path(board, min_len, p_stop_arrow, p_turn)
     if path is None:
         return False
- 
+
     result = place_blocks(board, path, min_blocks, p_stop_blocks, max_block_size,
                            max_attempts_per_level=max_attempts_per_level,
                            p_single_first_block=p_single_first_block)
     if result is None:
         return False
     blocks, region = result
- 
+
     a_idx = len(board.arrows)
     arrow = Arrow(path=path)
     arrow.blocks = blocks
-    arrow._anchors = [None] * len(blocks)  # not strictly needed downstream
     board.arrows.append(arrow)
- 
+
     for i in path:
         if board.on_path[i] is None:
             board.on_path[i] = a_idx
@@ -413,8 +396,8 @@ def try_add_arrow(board: Board, min_len: int, min_blocks: int, max_block_size: i
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
- 
- 
+
+
 def generate_board(m: int, n: int, target_fill: float, rng: random.Random,
                     min_len: int = 3, min_blocks: int = 2, max_block_size: int = 5,
                     max_tries: int = 400, p_stop_arrow: float = 0.28,
@@ -465,8 +448,8 @@ def generate_board(m: int, n: int, target_fill: float, rng: random.Random,
         if tries >= max_tries:
             break
     return board
- 
- 
+
+
 def generate_board_with_retries(m: int, n: int, target_fill: float, seed: int | None,
                                  min_arrows: int = 1, max_retries: int = 30,
                                  **kwargs) -> tuple[Board, int]:
@@ -477,7 +460,7 @@ def generate_board_with_retries(m: int, n: int, target_fill: float, seed: int | 
     this should be rare (empirically <2% per attempt at boards >=6x6) but
     generation is randomized and CAN legitimately come back empty, especially
     on small/oddly-shaped boards or with an aggressive --fill target.
- 
+
     Returns (board, seed_used) so the caller can log/reproduce the result.
     """
     base_seed = seed if seed is not None else random.SystemRandom().randrange(2**31)

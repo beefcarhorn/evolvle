@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 
 @dataclass
 class Settings:
-    secret_key: str
     cors_origins: list[str]
     daily_sizes: list[int]
     daily_min_arrows: int
@@ -45,7 +44,6 @@ def load_settings() -> Settings:
     raw_daily_cache_path = os.getenv("DAILY_CACHE_PATH", "").strip()
 
     return Settings(
-        secret_key=os.getenv("EVOLMINO_SECRET_KEY", "dev-secret-change-me"),
         cors_origins=cors_origins,
         daily_sizes=parsed_daily_sizes,
         daily_min_arrows=int(os.getenv("DAILY_MIN_ARROWS", "2")),

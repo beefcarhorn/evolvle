@@ -11,9 +11,10 @@ import time
 import zlib
 
 
-ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# generate.py and solver.py live in backend/, one level above this package.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from generate import (  # noqa: E402
     carve_to_unique_diverse,
@@ -47,10 +48,6 @@ def seed_for_daily_stage(puzzle_date: str, size: int, attempt: int = 0) -> int:
     # well under JavaScript's 2**53 safe-integer limit for the payload.
     digest = hashlib.sha256(f"evolvle:{puzzle_date}:{size}:{attempt}".encode("utf-8")).digest()
     return 1 + int.from_bytes(digest[:6], "big") % (2**48 - 1_000)
-
-
-def make_daily_puzzle_id(puzzle_date: str, rows: int, cols: int, min_arrows: int) -> str:
-    return f"daily:{puzzle_date}:{rows}x{cols}:a{min_arrows}"
 
 
 def encode_manual_puzzle_code(
@@ -202,31 +199,6 @@ def decode_generated_puzzle_code(code: str) -> dict | None:
         "arrow_paths": arrow_paths,
         "solution_cells": solution_cells,
     }
-
-
-def derive_generated_params_from_any_code(code: str) -> dict[str, int]:
-    text = str(code or "").strip()
-    digest = hashlib.sha256(text.encode("utf-8")).digest()
-    size_options = [6, 8, 10, 12]
-    rows = size_options[digest[0] % len(size_options)]
-    cols = size_options[digest[1] % len(size_options)]
-    min_arrows = 2 + (digest[2] % 4)
-    seed = int.from_bytes(digest[3:11], "big") % (2**31 - 1)
-    if seed <= 0:
-        seed = 1
-    return {
-        "rows": rows,
-        "cols": cols,
-        "min_arrows": min_arrows,
-        "seed": seed,
-    }
-
-
-def resolve_generated_code_params(code: str) -> dict[str, int]:
-    decoded = decode_generated_puzzle_code(code)
-    if decoded is not None:
-        return decoded
-    return derive_generated_params_from_any_code(code)
 
 
 def decode_manual_puzzle_code(code: str) -> dict | None:
@@ -400,22 +372,6 @@ def puzzle_to_payload(puzzle: DailyPuzzle, puzzle_id: str, source: str) -> dict:
     }
 
 
-def serialize_payload(payload: dict) -> str:
-    return json.dumps(payload, separators=(",", ":"))
-
-
-def deserialize_payload(payload_json: str) -> dict:
-    return json.loads(payload_json)
-
-
-def serialize_solution(solution_cells: set[int]) -> str:
-    return json.dumps(sorted(solution_cells), separators=(",", ":"))
-
-
-def deserialize_solution(solution_json: str) -> set[int]:
-    return set(int(x) for x in json.loads(solution_json))
-
-
 def board_fingerprint(rows: int, cols: int, arrow_paths: list[list[int]], solution_cells) -> str:
     """
     Identity of a puzzle's board (arrows + solution), independent of which
@@ -451,25 +407,3 @@ def board_fingerprint(rows: int, cols: int, arrow_paths: list[list[int]], soluti
     canonical = min(forms)
     digest = hashlib.sha256(repr(canonical).encode("utf-8")).hexdigest()[:24]
     return f"{min(m, n)}x{max(m, n)}:{digest}"
-
-
-def _to_coords(cells: set[int], cols: int) -> set[tuple[int, int]]:
-    return {(idx // cols, idx % cols) for idx in cells}
-
-
-def _is_prev_plus_one_by_translation(prev_cells: set[int], curr_cells: set[int], cols: int) -> bool:
-    if len(curr_cells) != len(prev_cells) + 1:
-        return False
-
-    prev_coords = _to_coords(prev_cells, cols)
-    curr_coords = _to_coords(curr_cells, cols)
-
-    for pr, pc in prev_coords:
-        for cr, cc in curr_coords:
-            dr, dc = cr - pr, cc - pc
-            translated = {(r + dr, c + dc) for (r, c) in prev_coords}
-            if translated.issubset(curr_coords):
-                return True
-    return False
-
-

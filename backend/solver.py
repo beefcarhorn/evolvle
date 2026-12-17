@@ -356,23 +356,6 @@ class EvolominoCP:
                             model.AddBoolOr([z[g].Not(), tcq.Not()])
 
     # ------------------------------------------------------------------
-    def solve(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
-        try:
-            return self._solve_impl(given, time_limit)
-        finally:
-            release_memory()
-
-    def _solve_impl(self, given: dict[int, int] | None = None, time_limit: float = 30.0):
-        """Returns (SolveStatus, x_values_or_None)."""
-        model, x = self.build_model(given)
-        solver = _new_solver(time_limit)
-        status = solver.Solve(model)
-        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            return SolveStatus.FEASIBLE, [solver.Value(xi) for xi in x]
-        if status == cp_model.INFEASIBLE:
-            return SolveStatus.INFEASIBLE, None
-        return SolveStatus.UNKNOWN, None
-
     def has_alternate_solution(self, given: dict[int, int], reference: list[int],
                                 time_limit: float = 15.0) -> SolveStatus:
         try:
@@ -442,7 +425,6 @@ class UniquenessChecker:
         self._witnesses: list[list[int]] = []
         self._unique_clue_sets: list[frozenset[int]] = []
         self.solver_calls = 0
-        self.cache_hits = 0
 
     def check(self, given: dict[int, int], time_limit: float = 15.0) -> SolveStatus:
         calls_before = self.solver_calls
@@ -457,11 +439,9 @@ class UniquenessChecker:
         if matches_reference:
             for clues in self._unique_clue_sets:
                 if clues.issubset(given):
-                    self.cache_hits += 1
                     return SolveStatus.INFEASIBLE
         for w in self._witnesses:
             if all(w[i] == v for i, v in given.items()):
-                self.cache_hits += 1
                 return SolveStatus.FEASIBLE
 
         model = self._model.clone()

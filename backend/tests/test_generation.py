@@ -9,12 +9,29 @@ from ortools.sat.python import cp_model
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from app.evolmino_service import (  # noqa: E402
-    _is_prev_plus_one_by_translation,
-    generate_puzzle,
-)
+from app.evolmino_service import generate_puzzle  # noqa: E402
 from generate import make_checker, verify_unique  # noqa: E402
 from solver import EvolominoCP, SolveStatus  # noqa: E402
+
+
+def _to_coords(cells: set[int], cols: int) -> set[tuple[int, int]]:
+    return {(idx // cols, idx % cols) for idx in cells}
+
+
+def _is_prev_plus_one_by_translation(prev_cells: set[int], curr_cells: set[int], cols: int) -> bool:
+    if len(curr_cells) != len(prev_cells) + 1:
+        return False
+
+    prev_coords = _to_coords(prev_cells, cols)
+    curr_coords = _to_coords(curr_cells, cols)
+
+    for pr, pc in prev_coords:
+        for cr, cc in curr_coords:
+            dr, dc = cr - pr, cc - pc
+            translated = {(r + dr, c + dc) for (r, c) in prev_coords}
+            if translated.issubset(curr_coords):
+                return True
+    return False
 
 SEEDS = [20261012, 20261013, 21261016]
 

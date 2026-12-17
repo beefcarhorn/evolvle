@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 import logging
-import random
 import threading
 
 from flask import Flask, request
@@ -18,7 +17,6 @@ from .daily_cache import (
 from .evolmino_service import (
     decode_generated_puzzle_code,
     decode_manual_puzzle_code,
-    encode_generated_puzzle_code,
     encode_manual_puzzle_code,
     generate_puzzle,
     puzzle_to_payload,
@@ -33,7 +31,6 @@ def create_app() -> Flask:
     logger = logging.getLogger("evolmino")
 
     app = Flask(__name__)
-    app.config["SECRET_KEY"] = settings.secret_key
 
     CORS(
         app,
@@ -181,13 +178,6 @@ def create_app() -> Flask:
 
         return None
 
-    @app.get("/api/puzzle/by-code/<code>")
-    def puzzle_by_code(code: str):
-        payload = decode_or_generate_code_payload(code)
-        if payload is None:
-            return {"error": "puzzle not found"}, 404
-        return payload
-
     @app.post("/api/puzzle/by-code")
     def puzzle_by_code_post():
         payload = request.get_json(silent=True) or {}
@@ -229,54 +219,6 @@ def create_app() -> Flask:
             "filledCells": sorted(puzzle.solution_cells),
         }
 
-    @app.post("/api/puzzle/generate")
-    def puzzle_generate():
-        payload = request.get_json(silent=True) or {}
-
-        size_raw = payload.get("size")
-        rows_raw = payload.get("rows")
-        cols_raw = payload.get("cols")
-        min_arrows = int(payload.get("minArrows") or 2)
-
-        if size_raw not in (None, ""):
-            size = int(size_raw)
-            rows = size
-            cols = size
-        else:
-            if rows_raw in (None, "") or cols_raw in (None, ""):
-                return {"error": "Provide either size, or both rows and cols."}, 400
-            rows = int(rows_raw)
-            cols = int(cols_raw)
-
-        if rows < 4 or cols < 4:
-            return {"error": "rows/cols must be at least 4."}, 400
-        if min_arrows < 1:
-            return {"error": "minArrows must be >= 1."}, 400
-
-        seed = random.SystemRandom().randrange(2**31)
-        logger.info("[custom pending] requested rows=%s cols=%s min_arrows=%s", rows, cols, min_arrows)
-        puzzle = generate_puzzle(
-            puzzle_date=None,
-            rows=rows,
-            cols=cols,
-            min_arrows=min_arrows,
-            verify_time_limit=settings.daily_verify_time_limit,
-            seed=seed,
-            log_prefix="[custom pending]",
-        )
-        puzzle_id = encode_generated_puzzle_code(
-            rows=puzzle.rows,
-            cols=puzzle.cols,
-            min_arrows=min_arrows,
-            seed=puzzle.seed,
-            given_squares=puzzle.given_squares,
-            given_shaded=puzzle.given_shaded,
-            arrow_paths=puzzle.arrow_paths,
-            solution_cells=sorted(puzzle.solution_cells),
-        )
-        logger.info("[custom %s] encoded stateless generated puzzle", puzzle_id)
-        return puzzle_to_payload(puzzle, puzzle_id=puzzle_id, source="custom")
-
     @app.post("/api/puzzle/create-manual")
     def puzzle_create_manual():
         payload = request.get_json(silent=True) or {}
@@ -288,8 +230,6 @@ def create_app() -> Flask:
 
         given_squares = sorted({int(x) for x in payload.get("givenSquares", []) if 0 <= int(x) < rows * cols})
         given_shaded = sorted({int(x) for x in payload.get("givenShaded", []) if 0 <= int(x) < rows * cols})
-        has_solution = "solutionCells" in payload and payload.get("solutionCells") is not None
-        solution_cells = sorted({int(x) for x in payload.get("solutionCells", []) if 0 <= int(x) < rows * cols})
 
         if set(given_squares) & set(given_shaded):
             return {"error": "givenSquares and givenShaded cannot overlap."}, 400
@@ -322,9 +262,6 @@ def create_app() -> Flask:
             "givenShaded": given_shaded,
             "arrowPaths": arrow_paths,
         }
-
-        if has_solution and solution_cells:
-            logger.info("[manual %s] client sent solution cells but manual codes are now stateless", puzzle_id)
 
         logger.info("[manual %s] encoded authored puzzle rows=%s cols=%s arrows=%s (stateless)", puzzle_id, rows, cols, len(arrow_paths))
         return out_payload
